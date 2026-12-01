@@ -2,7 +2,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import asyncio
 import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import UUID
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from automation_server_client import WorkItemStatus
@@ -11,6 +18,9 @@ from q_sharepoint_api.functionality.sp_list_item_ats_box import (
     get_to_ats_box,
     update_from_ats_box,
 )
+
+from q_sharepoint_api.functionality.sp_list_attachments import get_attachments_for_item
+from q_sharepoint_api.functionality.sp_list_items import get_list_items
 
 import configuration as cfg
 import brev_til_borger as borger
@@ -66,6 +76,29 @@ class States:
     RYKKERBREV_SENDT = (
         "2.5 Rykkerbrev sendt til virksomhed-myndighed"
     )
+
+
+    SAGSAKT_VEDHAEFTET = "3.0 Test: Sagsakt vedhæftet i Fasit-formular: "
+    SAGSAKT_GEMT = "3.0 Sagsakt gemt i Fasit: "
+    FASIT_OPGAVE_OPRETTET = "4.0 Afsluttende opgave oprettet i Fasit"
+
+
+def _stop_foer_ekstern_handling(handling: str) -> None:
+    """Sæt en ægte debugpause, og kræv godkendelse for dette ene kald."""
+    try:
+        import debugpy
+    except ImportError as error:
+        raise RuntimeError(f"Sikkerhedsstop før {handling}: debugpy mangler.") from error
+
+    if not debugpy.is_client_connected():
+        raise RuntimeError(f"Sikkerhedsstop før {handling}: Start med F5 i VS Code.")
+
+    godkendelse = {"udfoer": False}
+    # Vælg denne funktion i Call Stack. Skriv i VS Codes Debug Console:
+    # godkendelse.update(udfoer=True)
+    debugpy.breakpoint()
+    if not debugpy.is_client_connected() or godkendelse["udfoer"] is not True:
+        raise RuntimeError(f"Sikkerhedsstop før {handling}: Handlingen blev ikke godkendt.")
 
 
 def mangler_state(data: dict[str, Any], state: str) -> bool:
@@ -222,6 +255,7 @@ def _send_borgerbrev(item, sharepoint_data: dict[str, Any]) -> None:
     pdf = borger.opret_borgerbrev_pdf(sharepoint_data)
     if mangler_state(item.data, States.BORGERBREV_GENERERET):
         set_state(item.data, item, States.BORGERBREV_GENERERET)
+    _stop_foer_ekstern_handling("afsendelse af borgerbrev til Signeringsportalen")
     flow = borger.opret_signeringsflow(required_text(sharepoint_data, cfg.FIELD_CPR), pdf)
     update_item_data(item.data, box_updates={"signeringsportal": flow}, item=item)
     borger.gem_pdf_paa_sharepoint(item, pdf, cfg.UNSIGNED_CONSENT_FILE_NAME)
@@ -616,8 +650,304 @@ async def _kontroller_myndighedsfrist(item, sharepoint_data: dict[str, Any]) -> 
         await _send_rykker(item, sharepoint_data)
 
 
+
+
+def _ja(data, field):
+    return str(data.get(field) or "").strip().casefold() == cfg.VALUE_YES.casefold()
+
+
+def _fasit_nu():
+    return datetime.now(ZoneInfo("Europe/Copenhagen"))
+
+
+def _uuid(value, field):
+    try:
+        return str(UUID(str(value).strip()))
+    except (ValueError, TypeError) as error:
+        raise RuntimeError(f"FASIT-feltet {field} mangler et gyldigt UUID.") from error
+
+
+def _vaerdi(data, sti):
+    """Læs en konfigureret, punktsepareret JSON-sti. Tom sti betyder roden."""
+    for key in sti.split(".") if sti else ():
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    return data
+
+
+def _json_objekter(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _json_objekter(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _json_objekter(child)
+
+
+def _fasit_liste(data, sti):
+    rows = _vaerdi(data, sti)
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RuntimeError("Den konfigurerede FASIT-JSON-sti gav ikke en liste af objekter.")
+    return rows
+
+
+def _fasit_stier(indstilling, *felter):
+    stier = getattr(cfg, indstilling, {})
+    if any(field not in stier or not isinstance(stier[field], str) for field in felter):
+        raise RuntimeError(f"Udfyld de verificerede JSON-stier i {indstilling}.")
+    if any(not stier[field].strip() for field in felter if field != "rows"):
+        raise RuntimeError(f"Udfyld de verificerede JSON-stier i {indstilling}.")
+    return stier
+
+
+@asynccontextmanager
+async def _fasit_api():
+    from q_fasit.api.client import FasitApiClient
+    from q_fasit.api.token_manager import FasitTokenManager
+
+    tokens = FasitTokenManager(
+        credential_name=cfg.FASIT_CREDENTIAL_NAME,
+        headless=os.getenv("HEADLESS", "true").strip().lower() == "true",
+    )
+    client = FasitApiClient(token_manager=tokens)
+    try:
+        yield client
+    finally:
+        try:
+            await client.close()
+        finally:
+            await tokens.close()
+
+
+async def _hent_fasit_sag(client, sharepoint_data):
+    from q_fasit.api.borger import hent_borger_id, hent_borgeroverblik_beskaeftigelse
+
+    stier = _fasit_stier(
+        "FASIT_CASE_FIELDS", "rows", "case_number", "case_id", "worker_id",
+    )
+    sagsnr = required_text(sharepoint_data, cfg.FIELD_CASE_NUMBER)
+    citizen_id = _uuid(await hent_borger_id(
+        client, required_text(sharepoint_data, cfg.FIELD_CPR),
+        opret_borger_hvis_ikke_findes=False,
+    ), "citizen_id")
+    overblik = await hent_borgeroverblik_beskaeftigelse(client, citizen_id)
+    rows = _fasit_liste(overblik, stier["rows"])
+    cases = [row for row in rows if str(_vaerdi(row, stier["case_number"]) or "").strip() == sagsnr]
+    if len(cases) != 1:
+        raise ValueError("SharePoints Sagsnr matcher ikke præcis én sag i FASITs borgeroverblik.")
+    return citizen_id, cases[0], stier
+
+
+def _hent_msg_filer(sharepoint_data):
+    attachments = get_attachments_for_item(
+        site_name=cfg.SHAREPOINT_SITE_NAME,
+        list_name=cfg.SHAREPOINT_LIST_NAME,
+        item_id=required_text(sharepoint_data, cfg.FIELD_ID),
+        include_file_bytes=True,
+    )
+    if not isinstance(attachments, list) or not all(isinstance(a, dict) for a in attachments):
+        raise RuntimeError("SharePoint returnerede ikke en gyldig liste med vedhæftninger.")
+    filer = {}
+    endelser = tuple(s.casefold() for s in cfg.FASIT_CASE_FILE_EXTENSIONS)
+    for attachment in attachments:
+        navn = str(attachment.get("file_name") or "").strip()
+        if not navn.casefold().endswith(endelser):
+            continue
+        if "/" in navn or "\\" in navn or any(ord(c) < 32 for c in navn):
+            raise RuntimeError("SharePoint returnerede et ugyldigt filnavn.")
+        if navn.casefold() in {key.casefold() for key in filer}:
+            raise RuntimeError("SharePoint returnerede flere bilag med samme filnavn.")
+        indhold = attachment.get("file_bytes")
+        if not isinstance(indhold, bytes) or not indhold:
+            raise RuntimeError("En sagsakt fra SharePoint er tom eller mangler filbytes.")
+        filer[navn] = indhold
+    return filer
+
+
+def _har_state(item, state):
+    # update_item_data tilføjer et tidsstempel. Match hele state-teksten.
+    return any(
+        isinstance(value, str) and (value == state or value[:-20] == state)
+        for value in item.data.get("state", [])
+    )
+
+
+async def _test_vedhaeft_sagsakt(item, session, page, sharepoint_data, filer):
+    from q_fasit.api.borger import hent_borger_id
+    from q_fasit.functionality.journal_og_dokumenter_opret import nyt_journalnotat
+    from q_fasit.functionality.launch import launch_fasit
+
+    if not filer:
+        raise ValueError("Der er markeret modtaget sagsakt, men der ligger ingen .msg på SharePoint.")
+    navn = next((name for name in filer if not _har_state(item, States.SAGSAKT_GEMT + name)
+                 and not _har_state(item, States.SAGSAKT_VEDHAEFTET + name)), None)
+    if navn is None:
+        udsaet_til_naeste_dag(item, "Afventer kontrol af journalnotat i FASIT.")
+        return
+
+    # Første test bruger et eksplicit valgt FASIT-sagsnavn. Der gemmes ikke.
+    sag = cfg.FASIT_JOURNAL_TEST_CASE_LABEL.strip()
+    if not sag:
+        raise RuntimeError("Udfyld FASIT_JOURNAL_TEST_CASE_LABEL med den fulde sagsvisning på testsagen.")
+    if sag.split() != required_text(sharepoint_data, cfg.FIELD_CASE_TYPE_AND_DATE).split():
+        raise ValueError("Testens sagsnavn matcher ikke SharePoints 'Sagstype og dato'.")
+    async with _fasit_api() as client:
+        citizen_id = _uuid(await hent_borger_id(
+            client, required_text(sharepoint_data, cfg.FIELD_CPR),
+            opret_borger_hvis_ikke_findes=False,
+        ), "citizen_id")
+
+    await launch_fasit(page=page, session=session, credential_name=cfg.FASIT_CREDENTIAL_NAME)
+    now = _fasit_nu()
+    with TemporaryDirectory(prefix="fasit-sagsakt-") as temp:
+        sti = Path(temp) / navn
+        sti.write_bytes(filer[navn])
+        _stop_foer_ekstern_handling("vedhæftning af .msg i FASIT")
+        resultat = await nyt_journalnotat(
+            page=page, session=session, documents=[sti],
+            titel=_journal_titel(sharepoint_data, navn), sag=sag,
+            notattype=cfg.FASIT_JOURNAL_NOTE_TYPE, kilde=cfg.FASIT_JOURNAL_SOURCE,
+            notat=cfg.FASIT_JOURNAL_TEXT, haendelsesdato=now.strftime("%d-%m-%Y"),
+            haendelsestidspunkt=now.strftime("%H:%M"), citizen_id=citizen_id,
+        )
+    if (resultat.get("status") != "ready_to_create"
+            or resultat.get("journal_created") is not False
+            or resultat.get("attachment_count") != 1):
+        raise RuntimeError("FASIT bekræftede ikke, at testbilaget findes i formularen.")
+    # Sæt et VS Code-breakpoint her for at kontrollere bilaget før browserlukning.
+    set_state(item.data, item, States.SAGSAKT_VEDHAEFTET + navn)
+    udsaet_til_naeste_dag(item, "Test: .msg er vedhæftet i formularen, men journalnotatet er ikke gemt.")
+
+
+def _journal_titel(sharepoint_data, navn):
+    item_id = required_text(sharepoint_data, cfg.FIELD_ID)
+    return " ".join(f"{cfg.FASIT_JOURNAL_TITLE_PREFIX} {item_id}: {navn}".split())
+
+
+async def _bekraeft_sagsakter(item, client, citizen_id, case_id, sharepoint_data, filer):
+    from q_fasit.api.borger import JOURNAL_OG_DOKUMENTER
+
+    stier = _fasit_stier("FASIT_JOURNAL_FIELDS", "rows", "case_id", "title", "attachments", "file_name")
+    journal = await JOURNAL_OG_DOKUMENTER(client, citizen_id)
+    rows = _fasit_liste(journal, stier["rows"])
+    for navn in filer:
+        matches = [row for row in rows
+                   if str(_vaerdi(row, stier["case_id"]) or "").casefold() == case_id
+                   and _vaerdi(row, stier["title"]) == _journal_titel(sharepoint_data, navn)]
+        if len(matches) != 1:
+            raise RuntimeError("Sagsakten har ikke præcis ét gemt FASIT-notat på den rigtige sag.")
+        bilag = _fasit_liste(matches[0], stier["attachments"])
+        if sum(_vaerdi(a, stier["file_name"]) == navn for a in bilag) != 1:
+            raise RuntimeError("Det originale .msg-bilag kunne ikke bekræftes på det gemte notat.")
+        if not _har_state(item, States.SAGSAKT_GEMT + navn):
+            set_state(item.data, item, States.SAGSAKT_GEMT + navn)
+
+
+def _er_sidste_sharepoint_linje(sharepoint_data):
+    resultat = get_list_items(site_name=cfg.SHAREPOINT_SITE_NAME, list_name=cfg.SHAREPOINT_LIST_NAME)
+    rows = resultat.get("items") if isinstance(resultat, dict) else None
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise RuntimeError("Kunne ikke læse SharePoint-listen til sidste-linje-kontrol.")
+    item_id = required_text(sharepoint_data, cfg.FIELD_ID)
+    cpr = borger.normalize_cpr(required_text(sharepoint_data, cfg.FIELD_CPR))
+    sagsnr = required_text(sharepoint_data, cfg.FIELD_CASE_NUMBER)
+    ids = set()
+    for row in rows:
+        if str(row.get(cfg.FIELD_CASE_NUMBER) or "").strip() != sagsnr:
+            continue
+        if borger.normalize_cpr(required_text(row, cfg.FIELD_CPR)) == cpr:
+            ids.add(required_text(row, cfg.FIELD_ID))
+    if item_id not in ids:
+        raise RuntimeError("Den aktuelle linje fandtes ikke i SharePoint-opslaget.")
+    return ids == {item_id}
+
+
+async def _opret_afsluttende_opgave(item, client, citizen_id, case_id, sagsbehandler_id):
+    from q_fasit.api.borger import hent_borgeropgaver_metadata, opret_borgeropgave
+    from q_fasit.api.brugere_og_organisationer import hent_bruger_via_id
+
+    fasit = item.data.get("box", {}).get("fasit", {})
+    if fasit.get("task_id") or _har_state(item, States.FASIT_OPGAVE_OPRETTET):
+        return
+    if fasit.get("task_creation_pending"):
+        raise RuntimeError("Et tidligere opgavekald er uafklaret. Kontrollér FASIT før genkørsel.")
+    category_id = _uuid(cfg.FASIT_TASK_CATEGORY_ID, "FASIT_TASK_CATEGORY_ID")
+    case_type = cfg.FASIT_TASK_CASE_TYPE.strip()
+    if not case_type or case_type == "INDSAET_SAGSTYPE":
+        raise RuntimeError("Udfyld FASIT_TASK_CASE_TYPE før oprettelse.")
+    stier = _fasit_stier("FASIT_TASK_RESULT_FIELDS", "case_id", "task_id")
+    bruger = await hent_bruger_via_id(client, sagsbehandler_id)
+    if bruger.get("isDisabled") is not False:
+        raise ValueError("Sagens sagsbehandler er ikke aktiv i FASIT.")
+    if not bruger.get("teamId"):
+        raise ValueError("Sagens sagsbehandler har ikke et team i FASIT.")
+    team_id = _uuid(bruger["teamId"], "teamId")
+    forfald = _fasit_nu().date() + timedelta(days=cfg.FASIT_TASK_DUE_DAYS)
+
+    metadata_foer = await hent_borgeropgaver_metadata(client, citizen_id)
+    eksisterende_ids = {
+        str(_vaerdi(row, stier["task_id"]) or "").strip().casefold()
+        for row in _json_objekter(metadata_foer)
+    }
+
+    _stop_foer_ekstern_handling("oprettelse af afsluttende opgave i FASIT")
+
+    # Hvis POST lykkes, men efterkontrol fejler, må næste kørsel ikke oprette igen.
+    update_item_data(item.data, item=item, box_field="fasit",
+                     box_updates={"task_creation_pending": True, "case_id": case_id})
+    try:
+        opgave = await opret_borgeropgave(
+            client, citizen_id=citizen_id, case_id=case_id, case_type=case_type,
+            responsible_case_worker_id=sagsbehandler_id, responsible_team_id=team_id,
+            category_id=category_id, titel=cfg.FASIT_TASK_TITLE,
+            forfaldsdato=forfald, beskrivelse=cfg.FASIT_TASK_DESCRIPTION,
+            task_status=cfg.FASIT_TASK_STATUS,
+        )
+    except Exception as error:
+        raise RuntimeError("Opgavekaldet er uafklaret. Kontrollér FASIT før genkørsel.") from error
+    if _uuid(_vaerdi(opgave, stier["case_id"]), "opgavens sags-id") != case_id:
+        raise RuntimeError("Opgaven blev ikke bekræftet på den rigtige FASIT-sag.")
+    task_id = _uuid(_vaerdi(opgave, stier["task_id"]), "opgave-id")
+    if task_id in eksisterende_ids:
+        raise RuntimeError("FASITs efterkontrol matchede en eksisterende opgave, ikke den nye.")
+    update_item_data(item.data, item=item, box_field="fasit", state=States.FASIT_OPGAVE_OPRETTET,
+                     box_updates={"task_id": task_id, "task_creation_pending": False})
+
+
+async def _behandl_fasit(item, session, page, sharepoint_data):
+    if not cfg.FASIT_ENABLED:
+        udsaet_til_naeste_dag(item, "FASIT er slået fra. Ingen sagsakt, opgave eller sletning er udført.")
+        return
+    filer = await asyncio.to_thread(_hent_msg_filer, sharepoint_data)
+    skal_afslutte = _ja(sharepoint_data, cfg.FIELD_DELETE_ROW)
+    if _ja(sharepoint_data, cfg.FIELD_CASE_FILE_RECEIVED) and not filer:
+        raise ValueError("Der er markeret modtagne sagsakter, men .msg mangler på SharePoint.")
+    if cfg.FASIT_JOURNAL_ATTACHMENT_TEST:
+        if skal_afslutte:
+            udsaet_til_naeste_dag(item, "Vedhæftningstest er aktiv. Ingen opgave oprettes.")
+            return
+        if required_text(sharepoint_data, cfg.FIELD_ID) != cfg.FASIT_JOURNAL_TEST_ITEM_ID.strip():
+            raise RuntimeError("Vedhæftningstesten må kun køre på det valgte SharePoint-testitem.")
+        await _test_vedhaeft_sagsakt(item, session, page, sharepoint_data, filer)
+        return
+    if not filer:
+        raise ValueError("Der mangler sagsakter, som kan bekræftes i FASIT.")
+    async with _fasit_api() as client:
+        citizen_id, sag, stier = await _hent_fasit_sag(client, sharepoint_data)
+        case_id = _uuid(_vaerdi(sag, stier["case_id"]), "sags-id")
+        await _bekraeft_sagsakter(item, client, citizen_id, case_id, sharepoint_data, filer)
+        if skal_afslutte and await asyncio.to_thread(_er_sidste_sharepoint_linje, sharepoint_data):
+            sagsbehandler_id = _uuid(_vaerdi(sag, stier["worker_id"]), "sagsbehandler-id")
+            await _opret_afsluttende_opgave(item, client, citizen_id, case_id, sagsbehandler_id)
+    if skal_afslutte:
+        aflever_til_sagsbehandler(item, "FASIT-trinnet er kontrolleret. SharePoint-linjen er bevaret i denne version.")
+    else:
+        aflever_til_sagsbehandler(item, "Sagsakterne er bekræftet gemt på sagen i FASIT.")
+
+
 async def behandel_page(item, session, page) -> None:
-    del session, page
     if not isinstance(item.data, dict):
         raise TypeError("item.data skal være en dictionary.")
     try:
@@ -626,6 +956,10 @@ async def behandel_page(item, session, page) -> None:
             udsaet_til_naeste_dag(item, "SharePoint-itemet er ikke markeret til robotbehandling.")
             return
 
+        if (_ja(sharepoint_data, cfg.FIELD_DELETE_ROW)
+                or _ja(sharepoint_data, cfg.FIELD_CASE_FILE_RECEIVED)):
+            await _behandl_fasit(item, session, page, sharepoint_data)
+            return
         consent = required_text(sharepoint_data, cfg.FIELD_CONSENT)
         if consent.casefold() == cfg.VALUE_YES.casefold():
             await _send_myndighedsbrev(item, sharepoint_data)

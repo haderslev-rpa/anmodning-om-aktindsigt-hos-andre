@@ -179,13 +179,13 @@ def _build_reference(
 
     Eksempel:
         CPR:
-            0101852289
+            xxxxxxxxx
 
         Sagstype og dato:
             Flexjobsag - 01-01-2026
 
         Returneret reference:
-            0101852289 Flexjobsag - 01-01-2026
+            xxxxxxxx Flexjobsag - 01-01-2026
     """
     cpr = _get_required_text(
         sharepoint_item=sharepoint_item,
