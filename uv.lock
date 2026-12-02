@@ -790,7 +790,7 @@ dependencies = [
 [[package]]
 name = "q-fasit"
 version = "0.1.0"
-source = { git = "https://github.com/haderslev-rpa/q-fasit.git?branch=master#f10aa787e1abb6ac94ebc84a27f06d887ac35cc1" }
+source = { git = "https://github.com/haderslev-rpa/q-fasit.git?branch=master#e3f78f68e2d040f7574f27f8b25b433e01e73ec5" }
 dependencies = [
     { name = "automation-server-client" },
     { name = "playwright" },

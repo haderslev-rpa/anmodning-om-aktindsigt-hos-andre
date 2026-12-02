@@ -200,15 +200,19 @@ AUTHORITY_REMINDER_RESPONSE_DAYS = 7
 # FASIT
 # ------------------------------------------------------------
 
-FASIT_ENABLED = True
-
 FASIT_CREDENTIAL_NAME = "DIRXOPS"
-FASIT_MYNDIGHEDSBREV_TYPE = "INDSAET_BREVTYPE"
-FASIT_RYKKERBREV_TYPE = "INDSAET_BREVTYPE"
-FASIT_DOCUMENT_CATEGORY = "INDSAET_DOKUMENTKATEGORI"
+
+# Journalisering af modtagne sagsakter. Mailrobottens filfilter er uændret.
+FASIT_CASE_FILE_EXTENSIONS = (".msg", ".eml")
+FASIT_JOURNAL_TITLE_PREFIX = "Modtaget sagsakt"
+FASIT_JOURNAL_NOTE_TYPE = "Dokument"
+FASIT_JOURNAL_SOURCE = "Ikke angivet"
+FASIT_JOURNAL_TEXT = "Se vedhæftede sagsakter."
+
+
 FASIT_TASK_CATEGORY_ID = "0946fe7a-d210-e411-ab9a-00155d000f16"
 FASIT_TASK_CASE_TYPE = "opgave"
-FASIT_TASK_STATUS = "planned"
+FASIT_TASK_STATUS = "Planlagt" #Bruges til validering om sagen er oprettet"
 FASIT_TASK_TITLE = "Sagsakter modtaget"
 
 FASIT_TASK_DESCRIPTION = (
@@ -225,7 +229,6 @@ FASIT_TASK_DUE_DAYS = 0
 
 FIELD_ID = "id"
 FIELD_CPR = "CPR"
-FIELD_CASE_NUMBER = "Sagsnr"
 FIELD_P_NUMBER = "P-nummer"
 FIELD_INSTITUTION = "Institutionsnavn"
 FIELD_CONSENT = "Er der givet samtykke?"
@@ -261,3 +264,6 @@ VALUE_CONSENT_DIGITAL = "Digitalt"
 VALUE_LETTER_NOT_SENT = "Ikke sendt"
 VALUE_LETTER_SENT = "Sendt brev"
 VALUE_REMINDER_SENT = "Sendt rykkerbrev"
+
+
+
