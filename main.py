@@ -126,6 +126,7 @@ async def run_queue_mode(
 async def process_workqueue(
     workqueue: Workqueue,
     debug: bool,
+    test: bool = False,
 ) -> None:
     """
     Behandl work items ét ad gangen.
@@ -147,8 +148,9 @@ async def process_workqueue(
     from behandel import behandel_page
 
     logger.info(
-        "Worker mode startet. debug=%s",
+        "Worker mode startet. debug=%s test=%s",
         debug,
+        test,
     )
 
     session = BrowserSession(
@@ -175,6 +177,7 @@ async def process_workqueue(
                         item=item,
                         session=session,
                         page=page,
+                        test=test,
                     )
 
                     # behandel.py kan have ændret itemets status til
@@ -265,11 +268,17 @@ def main() -> None:
     --debug:
         Aktivér lokal debugging.
 
+    --test:
+        Aktivér teststop i behandel.py.
+
     Uden --queue:
         Tag næste item og kald behandel.py.
     """
     debug = "--debug" in sys.argv
     queue_mode = "--queue" in sys.argv
+    test = "--test" in sys.argv
+    if queue_mode and test:
+        raise ValueError("--test kan ikke kombineres med --queue.")
 
     automation_server = (
         AutomationServer.from_environment()
@@ -290,6 +299,7 @@ def main() -> None:
         process_workqueue(
             workqueue=workqueue,
             debug=debug,
+            test=test,
         )
     )
 
