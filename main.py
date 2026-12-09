@@ -132,24 +132,13 @@ async def process_workqueue(
     """
     Behandl work items ét ad gangen.
 
-    main.py ejer:
-        - Playwright-sessionen
-        - browserens livscyklus
-        - overordnet fejlhåndtering
-        - indlæsning af næste item
-
-    behandel.py ejer:
-        - procesflow og states
-        - kald til handlingsmoduler for SharePoint, dokumenter og signering
+    main.py ejer browserens livscyklus, fejlhåndtering og købehandling.
+    behandel.py ejer procesflowet og de enkelte states.
     """
     # Importeres først efter AutomationServer.from_environment().
     from behandel import behandel_page
 
-    logger.info(
-        "Worker mode startet. debug=%s test=%s",
-        debug,
-        test,
-    )
+    logger.info("Worker mode startet. debug=%s test=%s", debug, test)
 
     session = BrowserSession(
         headless=get_headless_flag(),
@@ -160,9 +149,7 @@ async def process_workqueue(
     page = await session.new_page()
 
     try:
-        for item in _vaelg_items_til_behandling(
-            workqueue
-        ):
+        for item in _vaelg_items_til_behandling(workqueue):
             with item:
                 try:
                     logger.info(
@@ -178,6 +165,18 @@ async def process_workqueue(
                         test=test,
                     )
 
+                    # Bevar ventestatussen. Afslut ikke dette item.
+                    current_status = getattr(item, "status", None)
+                    if current_status in (
+                        WorkItemStatus.PENDING_USER_ACTION,
+                        WorkItemStatus.PENDING_USER_ACTION.value,
+                    ):
+                        logger.info(
+                            "Item %s afventer ekstern handling.",
+                            item.reference,
+                        )
+                        continue
+
                     update_item_data(
                         item.data,
                         item=item,
@@ -188,10 +187,7 @@ async def process_workqueue(
                     item.update(item.data)
                     item.complete("Completed")
 
-                    logger.info(
-                        "Item %s er completed.",
-                        item.reference,
-                    )
+                    logger.info("Item %s er completed.", item.reference)
 
                 except WorkItemError as error:
                     logger.error(
@@ -199,7 +195,6 @@ async def process_workqueue(
                         item.reference,
                         error,
                     )
-
                     item.fail(str(error))
 
                 except Exception as error:
@@ -209,31 +204,19 @@ async def process_workqueue(
                     )
 
                     try:
-                        if (
-                            session.context
-                            and session.context.pages
-                        ):
-                            error_page = (
-                                session.context.pages[-1]
-                            )
-
+                        if session.context and session.context.pages:
+                            error_page = session.context.pages[-1]
                             await session.screenshot(
                                 error_page,
-                                (
-                                    "hard_exception_"
-                                    f"{type(error).__name__}"
-                                ),
+                                f"hard_exception_{type(error).__name__}",
                                 always=True,
                             )
-
                     except Exception:
                         logger.warning(
-                            "Kunne ikke tage screenshot "
-                            "ved hard error."
+                            "Kunne ikke tage screenshot ved hard error."
                         )
 
-                    # Tekniske fejl løftes videre, så Automation
-                    # Server kan håndtere processens genstart.
+                    # Automation Server håndterer processens genstart.
                     raise
 
     finally:
