@@ -31,7 +31,7 @@ from q_word.udfyld_skabelon import (
 )
 
 from datetime import datetime, timedelta, timezone
-from sharepoint_trin import gem_sharepoint_opdateringer
+from sharepoint_aktindsigt import gem_sharepoint_opdateringer
 import logging
 
 logger = logging.getLogger(__name__)
@@ -877,6 +877,7 @@ async def send_digitalpost(
     letter_file_name: str,
     subject: str,
     attachments: list[tuple[str, bytes]],
+    pending_field: str,
 ):
     """
     Bestiller Digital Post med et hoveddokument og PDF-bilag.
@@ -994,14 +995,18 @@ async def send_digitalpost(
             )
         )
 
+    cvr = _required(sharepoint_data, "CVR")
+    p_number = _required(sharepoint_data, cfg.FIELD_P_NUMBER)
+    institution = _required(sharepoint_data, cfg.FIELD_INSTITUTION)
+    # Gem forsogsmarkeringen inden det eksterne kald. Ved uafklaret
+    # kvittering skal robotten ikke bestille brevet automatisk igen.
+    _myndighedsdata(item)[pending_field] = True
+    update_item_data(item.data, item=item)
     try:
         result = await DigitalPost().send_digital_post(
             pdf_content=letter_pdf,
             file_name=validated_letter_file_name,
-            cpr_or_cvr=_required(
-                sharepoint_data,
-                "CVR",
-            ),
+            cpr_or_cvr=cvr,
             subject=validated_subject,
             source_process=(
                 "anmodning-om-aktindsigt-hos-andre"
@@ -1011,14 +1016,8 @@ async def send_digitalpost(
                 DeliveryMethod.ONLY_DIGITAL_POST
             ),
             attachments=digitalpost_attachments,
-            p_number=_required(
-                sharepoint_data,
-                cfg.FIELD_P_NUMBER,
-            ),
-            production_unit_name=_required(
-                sharepoint_data,
-                cfg.FIELD_INSTITUTION,
-            ),
+            p_number=p_number,
+            production_unit_name=institution,
         )
 
     except Exception as error:
@@ -1058,6 +1057,8 @@ async def send_digitalpost(
             "Der er ikke sat sendt-state."
         )
 
+    if not isinstance(result.forsendelses_id, str) or not result.forsendelses_id.strip():
+        raise DigitalPostError("Bestillingen mangler forsendelses-id. Kontrollér Digital Post-køen før genkørsel.")
     return result
 
 
@@ -1085,6 +1086,13 @@ def gem_myndighedsbrev(item, sharepoint_data):
 
 
 async def send_myndighedsbrev(item):
+    authority_data = _myndighedsdata(item)
+    if str(authority_data.get("forsendelses_id") or "").strip():
+        parse_utc_datetime(authority_data.get("sent_at"), "myndighedsbrev.sent_at")
+        return True
+    if authority_data.get("send_pending"):
+        raise DigitalPostError("Tidligere Digital Post-bestilling er uafklaret. Kontrollér køen før genkørsel.")
+
     letter_from_sharepoint = (
         hent_pdf_fra_sharepoint(
             item=item,
@@ -1107,8 +1115,8 @@ async def send_myndighedsbrev(item):
             cfg.MYNDIGHEDSBREV_PDF_FILE_NAME
         ),
         subject="Anmodning om aktindsigt",
-        consent_file_name=consent_name,
-        consent_pdf=consent,
+        attachments=[(consent_name, consent)],
+        pending_field="send_pending",
     )
 
     sent_at = (
@@ -1124,6 +1132,7 @@ async def send_myndighedsbrev(item):
                     result.forsendelses_id,
                 "sent_at":
                     sent_at,
+                "send_pending": False,
                 "reminder_sent_at":
                     None,
                 "sharepoint_file_name":
@@ -1173,6 +1182,13 @@ def gem_rykker(item, sharepoint_data):
 
 
 async def send_rykker(item):
+    authority_data = _myndighedsdata(item)
+    if str(authority_data.get("reminder_forsendelses_id") or "").strip():
+        parse_utc_datetime(authority_data.get("reminder_sent_at"), "myndighedsbrev.reminder_sent_at")
+        return True
+    if authority_data.get("reminder_send_pending"):
+        raise DigitalPostError("Tidligere Digital Post-bestilling er uafklaret. Kontrollér køen før genkørsel.")
+
     reminder_from_sharepoint = (
         hent_pdf_fra_sharepoint(
             item=item,
@@ -1207,6 +1223,7 @@ async def send_rykker(item):
             "Rykker vedrørende anmodning "
             "om aktindsigt"
         ),
+        pending_field="reminder_send_pending",
         attachments=[
             (
                 consent_name,
@@ -1225,6 +1242,7 @@ async def send_rykker(item):
 
     authority_data.update(
         {
+            "reminder_send_pending": False,
             "reminder_forsendelses_id":
                 result.forsendelses_id,
             "reminder_sent_at":
@@ -1273,9 +1291,11 @@ def frist_naaet(item, *, efter_rykker=False):
     return datetime.now(timezone.utc) >= sendt + timedelta(days=dage)
 
 
-def valider_afsendelse(sharepoint_data):
+def valider_afsendelse(sharepoint_data, item):
     status = str(sharepoint_data.get(cfg.FIELD_LETTER_STATUS) or "").strip().casefold()
-    if status in {cfg.VALUE_LETTER_SENT.casefold(), cfg.VALUE_REMINDER_SENT.casefold()}:
+    if (status in {cfg.VALUE_LETTER_SENT.casefold(), cfg.VALUE_REMINDER_SENT.casefold()}
+            and not str(_myndighedsdata(item).get("forsendelses_id") or "").strip()):
         raise ValueError("SharePoint viser afsendelse, men ATS mangler sendt-state. Kontrollér før genkørsel.")
     if cfg.AUTHORITY_RESPONSE_DAYS <= 0:
         raise RuntimeError("Indstil en positiv svarfrist i AUTHORITY_RESPONSE_DAYS før afsendelse.")
+

@@ -192,7 +192,7 @@ SIGNING_EXPIRY_DAYS = 14
 # FRISTER
 # ------------------------------------------------------------
 
-AUTHORITY_RESPONSE_DAYS = 0  # Angiv den aftalte svarfrist foer drift.
+AUTHORITY_RESPONSE_DAYS = 1
 AUTHORITY_REMINDER_RESPONSE_DAYS = 7
 
 
@@ -209,14 +209,6 @@ FASIT_JOURNAL_TITLE_PREFIX = "Modtaget sagsakt"
 FASIT_JOURNAL_NOTE_TYPE = "Dokument"
 FASIT_JOURNAL_SOURCE = "Ikke angivet"
 FASIT_JOURNAL_TEXT = "Se vedhæftede sagsakter."
-# Indsaet de verificerede stier fra JOURNAL_OG_DOKUMENTER-responsen.
-FASIT_JOURNAL_FIELDS = {
-    "rows": "",
-    "case_id": "",
-    "title": "",
-    "attachments": "",
-    "file_name": "",
-}
 
 
 
@@ -275,6 +267,7 @@ VALUE_CONSENT_DIGITAL = "Digitalt"
 VALUE_LETTER_NOT_SENT = "Ikke sendt"
 VALUE_LETTER_SENT = "Sendt brev"
 VALUE_REMINDER_SENT = "Sendt rykkerbrev"
+
 
 
 

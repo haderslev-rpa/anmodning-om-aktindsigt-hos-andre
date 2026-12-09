@@ -6,12 +6,13 @@ from q_haderslev_vbo.automation_server.ats_update_item_data import update_item_d
 from q_haderslev_vbo.diverse.test_stop import test_stop
 
 import procesdata as pd
-import sharepoint_trin as sp
+import sharepoint_aktindsigt as sp
 import fasit_afslutning as fasit
 import journalisering_trin as journal
 import brev_til_borger as borger
 import brev_til_virksomhed_myndighed as myndighed
 import configuration as cfg
+import fasit_sag as fasit_sag
 
 
 class States:
@@ -69,6 +70,14 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
             if not sp._skal_behandles_af_robot(sharepoint) and not (modtaget and slet):
                 sp.udsaet_til_naeste_dag(item, "Afventer sagsbehandler i SharePoint.")
                 return
+            if await test_stop("KONTROLLER_FASIT_SAG", item, test=test):
+                sharepoint = data["box"]["sharepoint"]
+                begrundelse = await fasit_sag.hent_begrundelse_for_ikke_aktiv_sag(
+                    item, sharepoint
+                )
+                if begrundelse is not None:
+                    sp.aflever_til_sagsbehandler(item, begrundelse)
+                    return
         else:
             sharepoint, modtaget, slet = data["box"]["sharepoint"], False, False
 
@@ -146,7 +155,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
             cfg.VALUE_CONSENT_DIGITAL.casefold(),
         }
         if gyldigt_samtykke:
-            myndighed.valider_afsendelse(sharepoint)
+            myndighed.valider_afsendelse(sharepoint, item)
 
         # ==========================================================
         step = "DIGITALT_SAMTYKKE_GEMT_FASIT"
@@ -154,19 +163,15 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         state = getattr(States, step)
 
         if mangler_state(state, step):
-            if gyldigt_samtykke and (samtykke == cfg.VALUE_CONSENT_DIGITAL.casefold()
-                                     or pd._har_state(item, States.DIGITALT_SAMTYKKE_MODTAGET)):
-                if await journal.journaliser_digitalt_samtykke(item, session, page, sharepoint, state + ": "):
-                    set_state(state)
-
-        # ==========================================================
-        step = "MYNDIGHEDSBREV_GENERERET"
-        # ==========================================================
-        state = getattr(States, step)
-
-        if mangler_state(state, step):
-            if gyldigt_samtykke and myndighed.opret_myndighedsbrev_pdf(sharepoint):
-                set_state(state)
+            if gyldigt_samtykke and (
+                samtykke == cfg.VALUE_CONSENT_DIGITAL.casefold()
+                or pd._har_state(item, States.DIGITALT_SAMTYKKE_MODTAGET)
+            ):
+                if await test_stop("DIGITALT_SAMTYKKE_GEMT_FASIT", item, test=test):
+                    if await journal.journaliser_digitalt_samtykke(
+                        item, session, page, item.data["box"]["sharepoint"], state + ": "
+                    ):
+                        set_state(state)
 
         # ==========================================================
         step = "MYNDIGHEDSBREV_GEMT_SHAREPOINT"
@@ -174,7 +179,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         state = getattr(States, step)
 
         if mangler_state(state, step):
-            if gyldigt_samtykke and pd._har_state(item, States.MYNDIGHEDSBREV_GENERERET):
+            if gyldigt_samtykke:
                 if myndighed.gem_myndighedsbrev(item, sharepoint):
                     set_state(state)
 
@@ -186,8 +191,8 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         if mangler_state(state, step):
             if gyldigt_samtykke and pd._har_state(item, States.MYNDIGHEDSBREV_GEMT_SHAREPOINT):
                 if await myndighed.send_myndighedsbrev(item):
-                    set_state(state)
                     myndighed.opdater_myndighedsbrev(item)
+                    set_state(state)
                     sp.udsaet_til_naeste_dag(item, "Afventer svar fra virksomhed eller myndighed.")
 
         rykker_sendt = pd._har_state(item, States.RYKKERBREV_SENDT)
@@ -220,8 +225,8 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         if mangler_state(state, step):
             if rykkerfrist and pd._har_state(item, States.RYKKERBREV_GEMT_SHAREPOINT):
                 if await myndighed.send_rykker(item):
-                    set_state(state)
                     myndighed.opdater_rykker(item)
+                    set_state(state)
                     sp.udsaet_til_naeste_dag(item, "Afventer svar fra virksomhed eller myndighed.")
 
         if brev_sendt and not modtaget and not allerede_slettet:
@@ -290,3 +295,4 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
     except ValueError as error:
         logger.warning("Sagen kan ikke behandles automatisk: %s", error)
         sp.aflever_til_sagsbehandler(item, str(error))
+

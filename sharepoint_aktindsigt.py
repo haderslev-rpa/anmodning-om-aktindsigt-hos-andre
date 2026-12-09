@@ -109,11 +109,13 @@ def _hent_msg_filer(sharepoint_data):
 
 
 def _er_sidste_sharepoint_linje(sharepoint_data):
+    """Kontrollér, om kun den aktuelle linje er tilbage for borgerens sag."""
     from brev_til_borger import normalize_cpr
+    from fasit_sag import _sagstype_og_dato
 
     item_id = required_text(sharepoint_data, cfg.FIELD_ID)
     cpr = normalize_cpr(required_text(sharepoint_data, cfg.FIELD_CPR))
-    sagsnr = required_text(sharepoint_data, cfg.FIELD_CASE_NUMBER).casefold()
+    sagstype_og_dato = _sagstype_og_dato(sharepoint_data)
     resultat = get_list_items(cfg.SHAREPOINT_SITE_NAME, cfg.SHAREPOINT_LIST_NAME)
     rows = resultat["items"]
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
@@ -122,16 +124,16 @@ def _er_sidste_sharepoint_linje(sharepoint_data):
     ids = set()
     for row in rows:
         row_cpr = str(row.get(cfg.FIELD_CPR) or "").strip()
-        row_sagsnr = str(row.get(cfg.FIELD_CASE_NUMBER) or "").strip().casefold()
         if not row_cpr:
-            if row_sagsnr == sagsnr:
-                raise ValueError("En linje med samme sagsnummer mangler CPR.")
+            try:
+                row_sag = _sagstype_og_dato(row)
+            except ValueError:
+                continue
+            if row_sag == sagstype_og_dato:
+                raise ValueError("En linje med samme sagstype og dato mangler CPR.")
             continue
-        if normalize_cpr(row_cpr) == cpr:
-            if not row_sagsnr:
-                raise ValueError("En linje med samme CPR mangler sagsnummer.")
-            if row_sagsnr == sagsnr:
-                ids.add(required_text(row, cfg.FIELD_ID))
+        if normalize_cpr(row_cpr) == cpr and _sagstype_og_dato(row) == sagstype_og_dato:
+            ids.add(required_text(row, cfg.FIELD_ID))
 
     if item_id not in ids:
         raise RuntimeError("Den aktuelle linje mangler i sidste-linje-kontrollen.")

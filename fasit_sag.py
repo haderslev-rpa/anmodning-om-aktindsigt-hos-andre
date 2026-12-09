@@ -167,3 +167,18 @@ async def _hent_fasit_sag(client, item, sharepoint_data):
         )
 
     return citizen_id, matches[0]
+
+async def hent_begrundelse_for_ikke_aktiv_sag(item, sharepoint_data) -> str | None:
+    """Returnerer None for en aktiv sag, ellers begrundelsen til SharePoint."""
+    async with _fasit_api() as client:
+        _, sag = await _hent_fasit_sag(client, item, sharepoint_data)
+
+    status = sag.get("caseStatus")
+    if not isinstance(status, str) or not status.strip():
+        raise RuntimeError("Fasit returnerede ingen gyldig status for sagen.")
+
+    status = status.strip()
+    if status.casefold() == "active":
+        return None
+
+    return f"Sagen er ikke længere aktiv i Fasit (status: {status})."

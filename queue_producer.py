@@ -5,7 +5,7 @@ Producentens ansvar er:
 
 1. Hent alle listeitems fra SharePoint-listen i configuration.py.
 2. Vælg de listeitems, hvor "Behandles af" er sat til "Robot".
-3. Byg ATS-referencen af CPR, sagstype og dato samt SharePoint-id.
+3. Byg ATS-referencen som SharePoint-id - CPR.
 4. Undgaa dubletter ved at slaa SharePoint-id op i ATS-itemets box.
 """
 
@@ -165,33 +165,12 @@ def _is_ready_for_robot(
     )
 
 
-def _build_reference(
-    sharepoint_item: dict[str, Any],
-) -> str:
-    """
-    Bygger ATS-referencen af CPR og Sagstype og dato.
-
-    Eksempel:
-        CPR:
-            xxxxxxxxx
-
-        Sagstype og dato:
-            Flexjobsag - 01-01-2026
-
-        Returneret reference:
-            xxxxxxxx Flexjobsag - 01-01-2026
-    """
-    cpr = _get_required_text(
-        sharepoint_item=sharepoint_item,
-        field_name=cfg.FIELD_CPR,
-    )
-
-    case_type_and_date = _get_required_text(
-        sharepoint_item=sharepoint_item,
-        field_name=cfg.FIELD_CASE_TYPE_AND_DATE,
-    )
-
-    return f"{cpr} {case_type_and_date}"
+def _build_reference(sharepoint_item: dict[str, Any]) -> str:
+    """Bygger ATS-referencen som SharePoint-id - CPR."""
+    sharepoint_item_id = _get_sharepoint_item_id(sharepoint_item)
+    cpr = _get_required_text(sharepoint_item, cfg.FIELD_CPR)
+    cpr = "".join(cpr.split()).replace("-", "")
+    return f"{sharepoint_item_id} - {cpr}"
 
 
 def _build_item_data(
@@ -280,7 +259,9 @@ async def populate_queue(
             sharepoint_item
         )
 
-        reference = f"{_build_reference(sharepoint_item)} | SP:{sharepoint_item_id}"
+        # Bevar den eksisterende kontrol, selv om feltet ikke indgaar i referencen.
+        _get_required_text(sharepoint_item, cfg.FIELD_CASE_TYPE_AND_DATE)
+        reference = _build_reference(sharepoint_item)
 
         if _sharepoint_item_already_in_queue(queue_id, sharepoint_item_id):
             duplicate_count += 1

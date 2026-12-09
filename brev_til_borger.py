@@ -12,7 +12,7 @@ from q_sharepoint_api.sp_api import get_client
 from q_signeringsportalen_api import SigneringsportalClient
 from q_word.udfyld_skabelon import udfyld_word_skabelon
 
-from sharepoint_trin import gem_sharepoint_opdateringer
+from sharepoint_aktindsigt import gem_sharepoint_opdateringer
 from procesdata import parse_utc_datetime
 from procesdata import required_text
 from datetime import datetime, timedelta, timezone
@@ -223,3 +223,4 @@ def send_borgerbrev(item, sharepoint_data, pdf=None):
         "Brev er sendt til signering. Vedhæftet PDF er ikke signeret."
     ))
     return True
+
