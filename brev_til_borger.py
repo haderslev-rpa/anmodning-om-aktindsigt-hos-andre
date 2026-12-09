@@ -12,6 +12,12 @@ from q_sharepoint_api.sp_api import get_client
 from q_signeringsportalen_api import SigneringsportalClient
 from q_word.udfyld_skabelon import udfyld_word_skabelon
 
+from sharepoint_trin import gem_sharepoint_opdateringer
+from procesdata import parse_utc_datetime
+from procesdata import required_text
+from datetime import datetime, timedelta, timezone
+from q_haderslev_vbo.automation_server.ats_update_item_data import update_item_data
+
 
 def _required(data: dict[str, Any], key: str) -> str:
     value = str(data.get(key) or "").strip()
@@ -158,3 +164,62 @@ def hent_signeret_pdf(flow_id: str) -> bytes:
     if not isinstance(pdf, bytes) or not pdf.startswith(b"%PDF-"):
         raise ValueError("Signeringsportalen returnerede ikke en gyldig PDF.")
     return pdf
+
+
+def _signeringsfrist_udloebet(signing_data: dict[str, Any], now: datetime) -> bool:
+    created = parse_utc_datetime(signing_data.get("created_at"), "signeringsportal.created_at")
+    return now >= created + timedelta(days=cfg.SIGNING_EXPIRY_DAYS)
+
+
+def hent_signeringsudfald(item):
+    signing_data = item.data.get("box", {}).get("signeringsportal")
+    if not isinstance(signing_data, dict):
+        raise ValueError("ATS-itemet mangler box.signeringsportal.")
+    flow_id = required_text(signing_data, "flow_id")
+    status = hent_signeringsstatus(flow_id)
+    now = datetime.now(timezone.utc)
+    signing_data.update({"status": status.status, "updated_at": now.isoformat()})
+    update_item_data(item.data, item=item)
+
+    if status.er_signeret:
+        return flow_id, None, None
+    if status.afventer:
+        if _signeringsfrist_udloebet(signing_data, now):
+            return None, f"Samtykket er ikke underskrevet inden for {cfg.SIGNING_EXPIRY_DAYS} dage.", None
+        return None, None, "Afventer borgerens digitale signering."
+    if status.er_afsluttet_uden_signatur:
+        return None, f"Signeringsforløbet sluttede uden underskrift. Status: {status.status}.", None
+    raise RuntimeError(f"Ukendt signeringsstatus: {status.status!r}.")
+
+
+def gem_signeret_samtykke(item, flow_id):
+    pdf = hent_signeret_pdf(flow_id)
+    gem_pdf_paa_sharepoint(item, pdf, cfg.SIGNED_CONSENT_FILE_NAME)
+    return True
+
+
+def registrer_samtykke(item):
+    return gem_sharepoint_opdateringer(
+        item, {cfg.FIELD_CONSENT: cfg.VALUE_YES},
+        robot_kommentar="Signeret samtykke er modtaget og vedhæftet.",
+    )
+
+
+def har_signeringsflow(item):
+    signing_data = item.data.get("box", {}).get("signeringsportal")
+    return isinstance(signing_data, dict) and bool(str(signing_data.get("flow_id") or "").strip())
+
+
+def send_borgerbrev(item, sharepoint_data, pdf=None):
+    eksisterende = har_signeringsflow(item)
+    if eksisterende or pdf is None:
+        pdf = opret_borgerbrev_pdf(sharepoint_data)
+    if not eksisterende:
+        flow = opret_signeringsflow(required_text(sharepoint_data, cfg.FIELD_CPR), pdf)
+        update_item_data(item.data, box_updates={"signeringsportal": flow}, item=item)
+    gem_pdf_paa_sharepoint(item, pdf, cfg.UNSIGNED_CONSENT_FILE_NAME)
+    gem_sharepoint_opdateringer(item, {}, robot_kommentar=(
+        "Ikke-signeret PDF er regenereret og vedhæftet." if eksisterende else
+        "Brev er sendt til signering. Vedhæftet PDF er ikke signeret."
+    ))
+    return True

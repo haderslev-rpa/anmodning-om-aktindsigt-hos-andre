@@ -5,14 +5,8 @@ Producentens ansvar er:
 
 1. Hent alle listeitems fra SharePoint-listen i configuration.py.
 2. Vælg de listeitems, hvor "Behandles af" er sat til "Robot".
-3. Byg ATS-referencen af:
-   "{CPR} {Sagstype og dato}"
-4. Kontrollér, om referencen allerede findes som:
-   - NEW
-   - PENDING_USER_ACTION
-5. Opret kun et nyt work item, hvis referencen ikke findes.
-6. Gem hele SharePoint-itemet i:
-   item.data["box"]["sharepoint"]
+3. Byg ATS-referencen af CPR, sagstype og dato samt SharePoint-id.
+4. Undgaa dubletter ved at slaa SharePoint-id op i ATS-itemets box.
 """
 
 from __future__ import annotations
@@ -22,8 +16,8 @@ from typing import Any
 
 import configuration as cfg
 
-from q_haderslev_vbo.automation_server.ats_is_item_in_queue import (
-    is_item_in_queue,
+from q_haderslev_vbo.automation_server.ats_find_items_by_box import (
+    is_box_value_in_queue,
 )
 from q_haderslev_vbo.automation_server.ats_update_item_data import (
     update_item_data,
@@ -244,30 +238,11 @@ def _build_item_data(
     return data
 
 
-def _reference_already_waits_in_queue(
-    *,
-    queue_id: int,
-    reference: str,
-) -> bool:
-    """
-    Kontrollerer, om referencen allerede findes i ATS-køen.
-
-    Følgende statusser kontrolleres:
-        - NEW
-        - PENDING_USER_ACTION
-
-    Returnerer:
-        True, hvis referencen allerede findes i en af statusserne.
-        False, hvis referencen ikke findes.
-    """
-    return is_item_in_queue(
-        queue_id=queue_id,
-        item_reference=reference,
-        new=True,
-        in_progress=False,
-        completed=False,
-        failed=False,
-        pending_user_action=True,
+def _sharepoint_item_already_in_queue(queue_id: int, sharepoint_item_id: str) -> bool:
+    """Bevar samme ATS-item og dets states, ogsaa ved flere linjer paa sagen."""
+    return is_box_value_in_queue(
+        queue_id, "sharepoint.id", str(sharepoint_item_id),
+        statuses=("NEW", "IN_PROGRESS", "PENDING_USER_ACTION", "FAILED"),
     )
 
 
@@ -305,20 +280,14 @@ async def populate_queue(
             sharepoint_item
         )
 
-        reference = _build_reference(
-            sharepoint_item
-        )
+        reference = f"{_build_reference(sharepoint_item)} | SP:{sharepoint_item_id}"
 
-        if _reference_already_waits_in_queue(
-            queue_id=queue_id,
-            reference=reference,
-        ):
+        if _sharepoint_item_already_in_queue(queue_id, sharepoint_item_id):
             duplicate_count += 1
 
             logger.info(
                 "Springer SharePoint-item %s over. "
-                "Referencen %r findes allerede som "
-                "NEW eller PENDING_USER_ACTION.",
+                "Der findes allerede et ATS-item for linjen (%r).",
                 sharepoint_item_id,
                 reference,
             )
@@ -350,3 +319,4 @@ async def populate_queue(
         duplicate_count,
         ignored_count,
     )
+

@@ -192,7 +192,7 @@ SIGNING_EXPIRY_DAYS = 14
 # FRISTER
 # ------------------------------------------------------------
 
-AUTHORITY_RESPONSE_DAYS = -1
+AUTHORITY_RESPONSE_DAYS = 0  # Angiv den aftalte svarfrist foer drift.
 AUTHORITY_REMINDER_RESPONSE_DAYS = 7
 
 
@@ -204,10 +204,20 @@ FASIT_CREDENTIAL_NAME = "DIRXOPS"
 
 # Journalisering af modtagne sagsakter. Mailrobottens filfilter er uændret.
 FASIT_CASE_FILE_EXTENSIONS = (".msg", ".eml")
+FASIT_CONSENT_JOURNAL_TITLE_PREFIX = "Digitalt samtykke"
 FASIT_JOURNAL_TITLE_PREFIX = "Modtaget sagsakt"
 FASIT_JOURNAL_NOTE_TYPE = "Dokument"
 FASIT_JOURNAL_SOURCE = "Ikke angivet"
 FASIT_JOURNAL_TEXT = "Se vedhæftede sagsakter."
+# Indsaet de verificerede stier fra JOURNAL_OG_DOKUMENTER-responsen.
+FASIT_JOURNAL_FIELDS = {
+    "rows": "",
+    "case_id": "",
+    "title": "",
+    "attachments": "",
+    "file_name": "",
+}
+
 
 
 FASIT_TASK_CATEGORY_ID = "0946fe7a-d210-e411-ab9a-00155d000f16"
@@ -244,6 +254,7 @@ FIELD_CASE_FILE_RECEIVED = (
 FIELD_ROBOT_COMMENT = "Robot kommentar"
 FIELD_HANDLED_BY = "Behandles af"
 FIELD_DELETE_ROW = "Slet linjen?"
+FIELD_CASE_NUMBER = "Sagsnr"
 FIELD_CASE_TYPE_AND_DATE = "Sagstype og dato"
 
 
@@ -264,6 +275,7 @@ VALUE_CONSENT_DIGITAL = "Digitalt"
 VALUE_LETTER_NOT_SENT = "Ikke sendt"
 VALUE_LETTER_SENT = "Sendt brev"
 VALUE_REMINDER_SENT = "Sendt rykkerbrev"
+
 
 
 

@@ -10,6 +10,7 @@ from automation_server_client import (
     Workqueue,
 )
 from q_haderslev_vbo.playwright.browser_session import BrowserSession
+from q_haderslev_vbo.automation_server.ats_update_item_data import update_item_data
 
 
 # ------------------------------------------------------------
@@ -138,11 +139,8 @@ async def process_workqueue(
         - indlæsning af næste item
 
     behandel.py ejer:
-        - forretningslogik
-        - states
-        - SharePoint-data
-        - dokumentgenerering
-        - Signeringsportalen
+        - procesflow og states
+        - kald til handlingsmoduler for SharePoint, dokumenter og signering
     """
     # Importeres først efter AutomationServer.from_environment().
     from behandel import behandel_page
@@ -180,25 +178,13 @@ async def process_workqueue(
                         test=test,
                     )
 
-                    # behandel.py kan have ændret itemets status til
-                    # PENDING_USER_ACTION. Derfor completer main.py
-                    # ikke itemet ubetinget.
-                    current_status = getattr(
-                        item,
-                        "status",
-                        None,
+                    update_item_data(
+                        item.data,
+                        item=item,
+                        status="Completed",
+                        status_code="Færdig",
+                        state="Completed",
                     )
-
-                    if current_status in (
-                        WorkItemStatus.PENDING_USER_ACTION,
-                        WorkItemStatus.PENDING_USER_ACTION.value,
-                    ):
-                        logger.info(
-                            "Item %s afventer ekstern handling.",
-                            item.reference,
-                        )
-                        continue
-
                     item.update(item.data)
                     item.complete("Completed")
 
@@ -306,3 +292,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

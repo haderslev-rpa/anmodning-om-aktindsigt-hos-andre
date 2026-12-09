@@ -30,6 +30,15 @@ from q_word.udfyld_skabelon import (
     udfyld_word_skabelon,
 )
 
+from datetime import datetime, timedelta, timezone
+from sharepoint_trin import gem_sharepoint_opdateringer
+import logging
+
+logger = logging.getLogger(__name__)
+from procesdata import parse_utc_datetime
+from q_haderslev_vbo.automation_server.ats_update_item_data import update_item_data
+
+
 class DigitalPostError(RuntimeError):
     """
     Teknisk fejl ved bestilling af Digital Post.
@@ -1050,3 +1059,223 @@ async def send_digitalpost(
         )
 
     return result
+
+
+def _myndighedsdata(item) -> dict[str, Any]:
+    return item.data.setdefault("box", {}).setdefault("myndighedsbrev", {})
+
+
+def gem_myndighedsbrev(item, sharepoint_data):
+    # Dokumentet genereres bevidst igen.
+    # Bytes fra trin 1 gemmes ikke i ATS.
+    letter_to_archive = (
+        opret_myndighedsbrev_pdf(
+            sharepoint_data
+        )
+    )
+
+    gem_pdf_paa_sharepoint(
+        item=item,
+        pdf_bytes=letter_to_archive,
+        file_name=(
+            cfg.ARCHIVED_AUTHORITY_LETTER_FILE_NAME
+        ),
+    )
+    return True
+
+
+async def send_myndighedsbrev(item):
+    letter_from_sharepoint = (
+        hent_pdf_fra_sharepoint(
+            item=item,
+            file_name=(
+                cfg.ARCHIVED_AUTHORITY_LETTER_FILE_NAME
+            ),
+        )
+    )
+
+    consent_name, consent = (
+        hent_samtykke_som_pdf(
+            item
+        )
+    )
+
+    result = await send_digitalpost(
+        item=item,
+        letter_pdf=letter_from_sharepoint,
+        letter_file_name=(
+            cfg.MYNDIGHEDSBREV_PDF_FILE_NAME
+        ),
+        subject="Anmodning om aktindsigt",
+        consent_file_name=consent_name,
+        consent_pdf=consent,
+    )
+
+    sent_at = (
+        datetime.now(timezone.utc)
+        .isoformat()
+    )
+
+    update_item_data(
+        item.data,
+        box_updates={
+            "myndighedsbrev": {
+                "forsendelses_id":
+                    result.forsendelses_id,
+                "sent_at":
+                    sent_at,
+                "reminder_sent_at":
+                    None,
+                "sharepoint_file_name":
+                    cfg.ARCHIVED_AUTHORITY_LETTER_FILE_NAME,
+            }
+        },
+        item=item,
+    )
+    return True
+
+
+def opdater_myndighedsbrev(item):
+    gem_sharepoint_opdateringer(
+        item,
+        {
+            cfg.FIELD_LETTER_STATUS:
+                cfg.VALUE_LETTER_SENT,
+        },
+        robot_kommentar=(
+            "Sendt brev til myndighed"
+        ),
+    )
+
+    logger.info(
+        "Myndighedsbrevet er sendt med den PDF, "
+        "som blev hentet fra SharePoint."
+    )
+    return True
+
+
+def gem_rykker(item, sharepoint_data):
+    # Genereres bevidst igen ved uploadtrinnet.
+    reminder_to_archive = (
+        opret_rykkerbrev_pdf(
+            sharepoint_data
+        )
+    )
+
+    gem_pdf_paa_sharepoint(
+        item=item,
+        pdf_bytes=reminder_to_archive,
+        file_name=(
+            cfg.ARCHIVED_REMINDER_FILE_NAME
+        ),
+    )
+    return True
+
+
+async def send_rykker(item):
+    reminder_from_sharepoint = (
+        hent_pdf_fra_sharepoint(
+            item=item,
+            file_name=(
+                cfg.ARCHIVED_REMINDER_FILE_NAME
+            ),
+        )
+    )
+
+    original_letter_from_sharepoint = (
+        hent_pdf_fra_sharepoint(
+            item=item,
+            file_name=(
+                cfg.ARCHIVED_AUTHORITY_LETTER_FILE_NAME
+            ),
+        )
+    )
+
+    consent_name, consent = (
+        hent_samtykke_som_pdf(
+            item
+        )
+    )
+
+    result = await send_digitalpost(
+        item=item,
+        letter_pdf=reminder_from_sharepoint,
+        letter_file_name=(
+            cfg.RYKKERBREV_PDF_FILE_NAME
+        ),
+        subject=(
+            "Rykker vedrørende anmodning "
+            "om aktindsigt"
+        ),
+        attachments=[
+            (
+                consent_name,
+                consent,
+            ),
+            (
+                cfg.ARCHIVED_AUTHORITY_LETTER_FILE_NAME,
+                original_letter_from_sharepoint,
+            ),
+        ],
+    )
+
+    authority_data = _myndighedsdata(
+        item
+    )
+
+    authority_data.update(
+        {
+            "reminder_forsendelses_id":
+                result.forsendelses_id,
+            "reminder_sent_at":
+                datetime.now(
+                    timezone.utc
+                ).isoformat(),
+            "reminder_sharepoint_file_name":
+                cfg.ARCHIVED_REMINDER_FILE_NAME,
+            "original_letter_attachment":
+                cfg.ARCHIVED_AUTHORITY_LETTER_FILE_NAME,
+        }
+    )
+
+    update_item_data(
+        item.data,
+        item=item,
+    )
+    return True
+
+
+def opdater_rykker(item):
+    gem_sharepoint_opdateringer(
+        item,
+        {
+            cfg.FIELD_LETTER_STATUS:
+                cfg.VALUE_REMINDER_SENT,
+        },
+        robot_kommentar=(
+            "Sendt rykkerbrev til myndighed"
+        ),
+    )
+
+    logger.info(
+        "Rykkerbrevet er sendt med filerne "
+        "fra SharePoint."
+    )
+    return True
+
+
+def frist_naaet(item, *, efter_rykker=False):
+    if cfg.AUTHORITY_RESPONSE_DAYS <= 0:
+        raise RuntimeError("Indstil en positiv svarfrist i AUTHORITY_RESPONSE_DAYS.")
+    felt = "reminder_sent_at" if efter_rykker else "sent_at"
+    dage = cfg.AUTHORITY_REMINDER_RESPONSE_DAYS if efter_rykker else cfg.AUTHORITY_RESPONSE_DAYS
+    sendt = parse_utc_datetime(_myndighedsdata(item).get(felt), f"myndighedsbrev.{felt}")
+    return datetime.now(timezone.utc) >= sendt + timedelta(days=dage)
+
+
+def valider_afsendelse(sharepoint_data):
+    status = str(sharepoint_data.get(cfg.FIELD_LETTER_STATUS) or "").strip().casefold()
+    if status in {cfg.VALUE_LETTER_SENT.casefold(), cfg.VALUE_REMINDER_SENT.casefold()}:
+        raise ValueError("SharePoint viser afsendelse, men ATS mangler sendt-state. Kontrollér før genkørsel.")
+    if cfg.AUTHORITY_RESPONSE_DAYS <= 0:
+        raise RuntimeError("Indstil en positiv svarfrist i AUTHORITY_RESPONSE_DAYS før afsendelse.")
