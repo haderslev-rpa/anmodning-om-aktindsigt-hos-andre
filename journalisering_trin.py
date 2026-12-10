@@ -294,15 +294,68 @@ async def journaliser_sagsakter(
     return filer
 
 
-async def journaliser_digitalt_samtykke(item, session, page, sharepoint_data, state_prefix):
-    navn = cfg.SIGNED_CONSENT_FILE_NAME
-    pdf = await asyncio.to_thread(myndighed.hent_pdf_fra_sharepoint, item, navn)
+async def journaliser_digitalt_samtykke(
+    item,
+    session,
+    page,
+    sharepoint_data,
+    state_prefix,
+) -> bool:
+    """
+    Journaliserer samtykke i Fasit.
+
+    Understøtter:
+    - Digitalt samtykke
+    - Mundtligt/skriftligt samtykke
+
+    Samtykket hentes altid fra SharePoint gennem
+    myndighed.hent_samtykke_som_pdf().
+
+    Funktionen genbruger eksisterende Fasit-journalisering
+    med filspecifikke states og kvitteringer.
+    """
+
+    # ==========================================================
+    # HENT SAMTYKKEDOKUMENT FRA SHAREPOINT
+    # ==========================================================
+
+    navn, pdf = await asyncio.to_thread(
+        myndighed.hent_samtykke_som_pdf,
+        item,
+    )
+
+    # ==========================================================
+    # FIND FASIT-SAGEN
+    # ==========================================================
+
     async with _fasit_api() as client:
-        citizen_id, sag = await _hent_fasit_sag(client, item, sharepoint_data)
-        await _journaliser_sagsakter(
-            item, session, page, sharepoint_data, citizen_id,
-            _uuid(sag.get("caseId"), "caseId"), {navn: pdf},
-            state_prefix=state_prefix, title_prefix=cfg.FASIT_CONSENT_JOURNAL_TITLE_PREFIX,
+
+        citizen_id, sag = await _hent_fasit_sag(
+            client,
+            item,
+            sharepoint_data,
         )
+
+        case_id = _uuid(
+            sag.get("caseId"),
+            "caseId",
+        )
+
+        # ======================================================
+        # JOURNALISER SAMTYKKET
+        # ======================================================
+
+        await _journaliser_sagsakter(
+            item,
+            session,
+            page,
+            sharepoint_data,
+            citizen_id,
+            case_id,
+            {navn: pdf},
+            state_prefix=state_prefix,
+            title_prefix=cfg.FASIT_CONSENT_JOURNAL_TITLE_PREFIX,
+        )
+
     return True
 

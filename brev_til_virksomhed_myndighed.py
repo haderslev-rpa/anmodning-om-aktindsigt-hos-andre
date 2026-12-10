@@ -725,97 +725,172 @@ def hent_samtykke_som_pdf(
     item,
 ) -> tuple[str, bytes]:
     """
-    Henter samtykkedokumentet som PDF.
+    Henter samtykket fra SharePoint ud fra samtykketypen.
 
-    Digitalt samtykke:
-        Bruger den signerede samtykke-PDF.
+    Digitalt:
+        Henter den signerede PDF fra SharePoint.
 
-    Mundtligt/skriftligt samtykke:
-        Finder ét samtykkebillede og konverterer det til PDF.
+    Mundtligt/skriftligt:
+        Genbruger den konverterede PDF fra SharePoint.
+        Hvis PDF'en mangler, konverteres det vedhæftede
+        billede, og PDF'en gemmes på SharePoint.
+
+    Returnerer:
+        (filnavn, pdf_bytes)
+
+    Funktionen sender ikke Digital Post og ændrer ikke states.
     """
-    attachments = _hent_vedhaeftninger(
-        item
-    )
 
-    signed = [
-        entry
-        for entry in attachments
-        if (
-            _attachment_name(entry).casefold()
-            == cfg.SIGNED_CONSENT_FILE_NAME.casefold()
+    sharepoint_data = _hent_sharepoint_data(item)
+
+    samtykke = str(
+        sharepoint_data.get(cfg.FIELD_CONSENT) or ""
+    ).strip().casefold()
+
+    # ==========================================================
+    # DIGITALT SAMTYKKE
+    # ==========================================================
+
+    if samtykke == cfg.VALUE_CONSENT_DIGITAL.casefold():
+
+        pdf = hent_pdf_fra_sharepoint(
+            item=item,
+            file_name=cfg.SIGNED_CONSENT_FILE_NAME,
         )
-    ]
 
-    if len(signed) > 1:
-        raise ValueError(
-            "Der blev fundet flere signerede "
-            "samtykke-PDF'er."
-        )
-
-    if signed:
         return (
-            cfg.AUTHORITY_CONSENT_ATTACHMENT_FILE_NAME,
-            _validated_pdf_from_attachment(
-                signed[0],
-                cfg.SIGNED_CONSENT_FILE_NAME,
-            ),
+            cfg.SIGNED_CONSENT_FILE_NAME,
+            pdf,
         )
 
-    allowed_extensions = tuple(
-        extension.casefold()
-        for extension in cfg.CONSENT_IMAGE_EXTENSIONS
-    )
+    # ==========================================================
+    # MUNDTLIGT / SKRIFTLIGT SAMTYKKE
+    # ==========================================================
 
-    images = [
-        entry
-        for entry in attachments
-        if (
-            _attachment_name(entry)
+    if samtykke == cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold():
+
+        attachments = _hent_vedhaeftninger(item)
+
+        pdf_navn = cfg.ORAL_WRITTEN_CONSENT_PDF_FILE_NAME
+
+        # Find den allerede konverterede PDF.
+        eksisterende_pdf = [
+            entry
+            for entry in attachments
+            if _attachment_name(entry).casefold()
+            == pdf_navn.casefold()
+        ]
+
+        if len(eksisterende_pdf) > 1:
+            raise ValueError(
+                "Der findes flere konverterede "
+                "samtykke-PDF'er med samme navn."
+            )
+
+        # Hvis PDF'en allerede findes, genbruges den.
+        if eksisterende_pdf:
+
+            pdf = _validated_pdf_from_attachment(
+                eksisterende_pdf[0],
+                pdf_navn,
+            )
+
+            return (
+                pdf_navn,
+                pdf,
+            )
+
+        # ======================================================
+        # FIND ORIGINALT SAMTYKKEBILLEDE
+        # ======================================================
+
+        allowed_extensions = tuple(
+            extension.casefold()
+            for extension in cfg.CONSENT_IMAGE_EXTENSIONS
+        )
+
+        billeder = [
+            entry
+            for entry in attachments
+            if _attachment_name(entry)
             .casefold()
             .endswith(allowed_extensions)
-            and "samtykke"
-            in _attachment_name(entry).casefold()
-        )
-    ]
+        ]
 
-    if len(images) != 1:
-        raise ValueError(
-            "Der skal findes præcis ét billede af "
-            "samtykket, når signeret PDF mangler."
-        )
+        if len(billeder) != 1:
+            raise ValueError(
+                "Der skal findes præcis ét samtykkebillede "
+                "på SharePoint, når samtykket er "
+                "Mundtligt/skriftligt."
+            )
 
-    image = images[0]
+        billede = billeder[0]
 
-    image_name = _attachment_name(
-        image
-    )
+        billede_navn = _attachment_name(billede)
 
-    image_bytes = image.get(
-        "file_bytes"
-    )
+        billede_bytes = billede.get("file_bytes")
 
-    if not isinstance(image_bytes, bytes):
-        raise ValueError(
-            "Samtykkebilledet mangler filindhold."
-        )
+        if (
+            not isinstance(billede_bytes, bytes)
+            or not billede_bytes
+        ):
+            raise ValueError(
+                "Samtykkebilledet mangler filindhold."
+            )
 
-    pdf = konverter_fil_til_pdf(
-        filnavn=image_name,
-        filindhold=image_bytes,
-    )
+        # ======================================================
+        # KONVERTER BILLEDE TIL PDF
+        # ======================================================
 
-    if (
-        not isinstance(pdf, bytes)
-        or not pdf.startswith(b"%PDF-")
-    ):
-        raise ValueError(
-            "Samtykkebilledet blev ikke konverteret "
-            "til en gyldig PDF."
+        pdf = konverter_fil_til_pdf(
+            filnavn=billede_navn,
+            filindhold=billede_bytes,
         )
 
-    return (
-        cfg.AUTHORITY_CONSENT_ATTACHMENT_FILE_NAME,
-        pdf,
+        if (
+            not isinstance(pdf, bytes)
+            or not pdf.startswith(b"%PDF-")
+        ):
+            raise ValueError(
+                "Samtykkebilledet kunne ikke konverteres "
+                "til en gyldig PDF."
+            )
+
+        # ======================================================
+        # GEM PDF PÅ SHAREPOINT
+        # ======================================================
+
+        gem_pdf_paa_sharepoint(
+            item=item,
+            pdf_bytes=pdf,
+            file_name=pdf_navn,
+        )
+
+        # Kontrollér, at SharePoint faktisk indeholder PDF'en.
+        gemt_pdf = hent_pdf_fra_sharepoint(
+            item=item,
+            file_name=pdf_navn,
+        )
+
+        if gemt_pdf != pdf:
+            raise RuntimeError(
+                "Den gemte samtykke-PDF på SharePoint "
+                "matcher ikke den konverterede PDF."
+            )
+
+        return (
+            pdf_navn,
+            gemt_pdf,
+        )
+
+    # ==========================================================
+    # UGYLDIGT ELLER MANGLENDE SAMTYKKE
+    # ==========================================================
+
+    raise ValueError(
+        "SharePoint-feltet 'Er der givet samtykke?' "
+        "skal være Digitalt eller Mundtligt/skriftligt. "
+        f"Modtog: {samtykke!r}."
     )
 
 

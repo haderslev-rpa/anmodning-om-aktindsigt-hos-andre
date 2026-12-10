@@ -80,6 +80,10 @@ SIGNED_CONSENT_FILE_NAME = (
     "Samtykke fra borger - signeret.pdf"
 )
 
+ORAL_WRITTEN_CONSENT_PDF_FILE_NAME = (
+    "Samtykke fra borger - mundtligt-skriftligt.pdf"
+)
+
 AUTHORITY_CONSENT_ATTACHMENT_FILE_NAME = (
     "Samtykke fra borger.pdf"
 )
@@ -119,6 +123,7 @@ MODTAGNE_SAGSAKT_ENDelser = (".msg", ".pdf")
 ROBOT_VEDHAEFTNINGSNAVNE = (
     UNSIGNED_CONSENT_FILE_NAME,
     SIGNED_CONSENT_FILE_NAME,
+    ORAL_WRITTEN_CONSENT_PDF_FILE_NAME,
     AUTHORITY_CONSENT_ATTACHMENT_FILE_NAME,
     ARCHIVED_AUTHORITY_LETTER_FILE_NAME,
     REGENERATED_AUTHORITY_LETTER_FILE_NAME,
@@ -227,7 +232,7 @@ FASIT_CREDENTIAL_NAME = "DIRXOPS"
 
 # Journalisering af modtagne sagsakter. Mailrobottens filfilter er uændret.
 FASIT_CASE_FILE_EXTENSIONS = (".msg", ".eml")
-FASIT_CONSENT_JOURNAL_TITLE_PREFIX = "Digitalt samtykke"
+FASIT_CONSENT_JOURNAL_TITLE_PREFIX = "Samtykke modtaget"
 FASIT_JOURNAL_TITLE_PREFIX = "Sagsakt modtaget fra"
 FASIT_JOURNAL_NOTE_TYPE = "Dokument"
 FASIT_JOURNAL_SOURCE = "Ikke angivet"

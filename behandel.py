@@ -154,13 +154,21 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         state = getattr(States, step)
 
         if mangler_state(state, step):
-            if gyldigt_samtykke and (
-                samtykke == cfg.VALUE_CONSENT_DIGITAL.casefold()
-                or pd._har_state(item, States.DIGITALT_SAMTYKKE_MODTAGET)
-            ):
-                if await test_stop("DIGITALT_SAMTYKKE_GEMT_FASIT", item, test=test):
+            if gyldigt_samtykke and samtykke in {
+                cfg.VALUE_CONSENT_DIGITAL.casefold(),
+                cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold(),
+            }:
+                if await test_stop(
+                    "DIGITALT_SAMTYKKE_GEMT_FASIT",
+                    item,
+                    test=test,
+                ):
                     if await journal.journaliser_digitalt_samtykke(
-                        item, session, page, item.data["box"]["sharepoint"], state + ": "
+                        item,
+                        session,
+                        page,
+                        item.data["box"]["sharepoint"],
+                        state + ": ",
                     ):
                         set_state(state)
 
