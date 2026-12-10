@@ -67,7 +67,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
             sharepoint = sp.hent_aktuelle_sharepoint_data(item)
             modtaget = sp._ja(sharepoint, cfg.FIELD_CASE_FILE_RECEIVED)
             slet = sp._ja(sharepoint, cfg.FIELD_DELETE_ROW)
-            if not sp._skal_behandles_af_robot(sharepoint) and not (modtaget and slet):
+            if not sp._skal_behandles_af_robot(sharepoint) and not modtaget:
                 sp.udsaet_til_naeste_dag(item, "Afventer sagsbehandler i SharePoint.")
                 return
             if await test_stop("KONTROLLER_FASIT_SAG", item, test=test):
