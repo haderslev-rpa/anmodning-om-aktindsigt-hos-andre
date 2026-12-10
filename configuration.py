@@ -74,6 +74,8 @@ UNSIGNED_CONSENT_FILE_NAME = (
     "Sendt til signering hos borger - ikke signeret.pdf"
 )
 
+REGENERATED_UNSIGNED_CONSENT_FILE_NAME = "Borgerbrev regenereret - ikke sendt igen - {timestamp}.pdf"
+
 SIGNED_CONSENT_FILE_NAME = (
     "Samtykke fra borger - signeret.pdf"
 )
@@ -108,6 +110,27 @@ CONSENT_IMAGE_EXTENSIONS = (
     ".tiff",
     ".webp",
 )
+
+
+# Sagsakter, som sagsbehandleren vedhæfter direkte på SharePoint-linjen.
+MODTAGNE_SAGSAKT_ENDelser = (".msg", ".pdf")
+
+# Navne, som er reserveret til robottens egne SharePoint-vedhæftninger.
+ROBOT_VEDHAEFTNINGSNAVNE = (
+    UNSIGNED_CONSENT_FILE_NAME,
+    SIGNED_CONSENT_FILE_NAME,
+    AUTHORITY_CONSENT_ATTACHMENT_FILE_NAME,
+    ARCHIVED_AUTHORITY_LETTER_FILE_NAME,
+    REGENERATED_AUTHORITY_LETTER_FILE_NAME,
+    ARCHIVED_REMINDER_FILE_NAME,
+    REGENERATED_REMINDER_FILE_NAME,
+)
+
+# Bruges, hvis din lokale kode gemmer regenererede borgerbreve med tidsstempel.
+ROBOT_VEDHAEFTNINGSPRAEFIKSER = (
+    "Borgerbrev regenereret - ikke sendt igen - ",
+)
+
 
 CASE_FILE_EXTENSIONS = (
     ".eml",
@@ -205,7 +228,7 @@ FASIT_CREDENTIAL_NAME = "DIRXOPS"
 # Journalisering af modtagne sagsakter. Mailrobottens filfilter er uændret.
 FASIT_CASE_FILE_EXTENSIONS = (".msg", ".eml")
 FASIT_CONSENT_JOURNAL_TITLE_PREFIX = "Digitalt samtykke"
-FASIT_JOURNAL_TITLE_PREFIX = "Modtaget sagsakt"
+FASIT_JOURNAL_TITLE_PREFIX = "Sagsakt modtaget fra"
 FASIT_JOURNAL_NOTE_TYPE = "Dokument"
 FASIT_JOURNAL_SOURCE = "Ikke angivet"
 FASIT_JOURNAL_TEXT = "Se vedhæftede sagsakter."

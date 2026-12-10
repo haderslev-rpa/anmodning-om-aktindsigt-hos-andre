@@ -1,49 +1,6 @@
 ANMOD OM AKTINDSIGT HOS ANDRE
 SIMPLET PROCESDIAGRAM
 
-========================================
-DEL 1 - MAILROBOT
-========================================
-
-┌───────────────────────────────┐
-│ Ny mail i robotpostkassen     │
-└───────────────┬───────────────┘
-                │
-                ▼
-┌───────────────────────────────┐
-│ Læs de første 5 tegn          │
-│ Behold kun cifrene = SP-id    │
-└───────────────┬───────────────┘
-                │
-                ▼
-┌───────────────────────────────┐
-│ Findes SharePoint-itemet?     │
-└───────────┬───────────┬───────┘
-            │ JA        │ NEJ
-            ▼           ▼
-┌────────────────────┐  ┌────────────────────────┐
-│ Gem mail som .msg  │  │ Behold mailen          │
-│ med unikt filnavn  │  │ Håndter som fejl       │
-└──────────┬─────────┘  └────────────────────────┘
-           │
-           ▼
-┌───────────────────────────────┐
-│ Vedhæft .msg på SP-itemet     │
-│ Modtaget sagsagt? = Ja        │
-│ Behandles af = Robot          │
-└───────────────┬───────────────┘
-                │
-                ▼
-┌───────────────────────────────┐
-│ Slet mailen fra indbakken     │
-└───────────────────────────────┘
-
-Mailrobotten skriver ikke Robotkommentar.
-
-========================================
-DEL 2 - HOVEDROBOT
-========================================
-
 ┌───────────────────────────────┐
 │ Find SP-items hvor            │
 │ Behandles af = Robot          │
@@ -98,7 +55,7 @@ DEL 2 - HOVEDROBOT
             ▼           ▼
 ┌────────────────────┐  ┌───────────────────────┐
 │ Gem nye .msg-filer │  │ Send rykker efter    │
-│ i Fasit            │  │ fristen              │
+│ i Fasit (pil pdf'er ud) fristen              │
 └──────────┬─────────┘  └──────────┬────────────┘
            │                       │
            ▼                       ▼

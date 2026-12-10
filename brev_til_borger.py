@@ -210,17 +210,28 @@ def har_signeringsflow(item):
     return isinstance(signing_data, dict) and bool(str(signing_data.get("flow_id") or "").strip())
 
 
-def send_borgerbrev(item, sharepoint_data, pdf=None):
+def send_borgerbrev(item, sharepoint_data, pdf=None) -> bool:
     eksisterende = har_signeringsflow(item)
     if eksisterende or pdf is None:
         pdf = opret_borgerbrev_pdf(sharepoint_data)
-    if not eksisterende:
-        flow = opret_signeringsflow(required_text(sharepoint_data, cfg.FIELD_CPR), pdf)
-        update_item_data(item.data, box_updates={"signeringsportal": flow}, item=item)
+
+    if eksisterende:
+        filnavn = cfg.REGENERATED_UNSIGNED_CONSENT_FILE_NAME.format(
+            timestamp=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        )
+        gem_pdf_paa_sharepoint(item, pdf, filnavn)
+        gem_sharepoint_opdateringer(
+            item, {},
+            robot_kommentar=f"Borgerbrev regenereret: {filnavn}. Ikke sendt igen.",
+        )
+        return True
+
+    flow = opret_signeringsflow(required_text(sharepoint_data, cfg.FIELD_CPR), pdf)
+    update_item_data(item.data, box_updates={"signeringsportal": flow}, item=item)
     gem_pdf_paa_sharepoint(item, pdf, cfg.UNSIGNED_CONSENT_FILE_NAME)
-    gem_sharepoint_opdateringer(item, {}, robot_kommentar=(
-        "Ikke-signeret PDF er regenereret og vedhæftet." if eksisterende else
-        "Brev er sendt til signering. Vedhæftet PDF er ikke signeret."
-    ))
+    gem_sharepoint_opdateringer(
+        item, {},
+        robot_kommentar="Brev er sendt til signering. Vedhæftet PDF er ikke signeret.",
+    )
     return True
 

@@ -87,37 +87,28 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         if not (allerede_slettet or modtaget or brev_sendt):
             samtykke = pd.required_text(sharepoint, cfg.FIELD_CONSENT).casefold()
 
-        pdf = None
-
-        # ==========================================================
-        step = "BORGERBREV_GENERERET"
-        # ==========================================================
-        state = getattr(States, step)
-
-        if mangler_state(state, step):
-            if samtykke == cfg.VALUE_NO.casefold() and not borgerbrev_sendt and not borger.har_signeringsflow(item):
-                pdf = borger.opret_borgerbrev_pdf(sharepoint)
-                if pdf:
-                    set_state(state)
 
         # ==========================================================
         step = "BORGERBREV_SENDT_TIL_SIGNERING"
         # ==========================================================
         state = getattr(States, step)
+        # Hvis sendt-staten mangler, og samtykke er Nej (fra sharepoint), bruges box.sharepoint
+        # til at danne PDF'en. Et gemt flow_id forhindrer ny afsendelse.
+        # Uden flow_id afgør teststoppet, om handlingen køres.
+        # Valg 3 springer kun dette trin over, uden at sætte state eller defer.
+        # Ved succes gemmes staten, og itemet udsættes til næste dag.
 
-        if mangler_state(state, step):
+        if mangler_state(state, step): 
             if samtykke == cfg.VALUE_NO.casefold():
-                eksisterende_flow = borger.har_signeringsflow(item)
-                brevgrundlag = deepcopy(sharepoint) if test else None
-                if eksisterende_flow or await test_stop("SEND_BORGERBREV", item, test=test):
-                    sharepoint = data["box"]["sharepoint"]
-                    if test and sharepoint != brevgrundlag:
-                        pdf = None
-                    if borger.send_borgerbrev(item, sharepoint, pdf):
+                if borger.har_signeringsflow(item) or await test_stop(
+                    "SEND_BORGERBREV", item, test=test
+                ):
+                    sharepoint = item.data["box"]["sharepoint"]
+                    if borger.send_borgerbrev(item, sharepoint):
                         set_state(state)
                         sp.udsaet_til_naeste_dag(item, "Afventer digital signering.")
 
-        flow_id = None
+        flow_id = None #Når det er udfyldt, så vil den aldrig sende igen.
         if samtykke == cfg.VALUE_NO.casefold() and borgerbrev_sendt:
             flow_id, manuel, vent = borger.hent_signeringsudfald(item)
             if manuel:
@@ -241,7 +232,14 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         sletning_klar = False
         if modtaget:
             oprindeligt_id = pd.required_text(sharepoint, cfg.FIELD_ID)
-            filer = await journal.journaliser_sagsakter(item, session, page, sharepoint, States.SAGSAKT_GEMT)
+            filer = await journal.journaliser_sagsakter(
+                item, session, page, sharepoint, States.SAGSAKT_GEMT
+            )
+            for navn in filer:
+                filstate = States.SAGSAKT_GEMT + navn
+                if mangler_state(filstate, "SAGSAKT_GEMT"):
+                    set_state(filstate)
+
             if not slet:
                 sp.aflever_til_sagsbehandler(item, "Sagsakter journaliseret. Afventer kontrol og Slet linjen? = Ja.")
             else:

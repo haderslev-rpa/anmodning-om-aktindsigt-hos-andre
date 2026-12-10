@@ -81,6 +81,71 @@ def _ja(data, field):
     value = data.get(field)
     return value is True or str(value or "").strip().casefold() == cfg.VALUE_YES.casefold()
 
+def hent_klassificerede_vedhaeftninger(sharepoint_data):
+    """Læs vedhæftninger på én linje og gruppér dem uden at ændre noget."""
+    attachments = get_attachments_for_item(
+        site_name=cfg.SHAREPOINT_SITE_NAME,
+        list_name=cfg.SHAREPOINT_LIST_NAME,
+        item_id=required_text(sharepoint_data, cfg.FIELD_ID),
+        include_file_bytes=True,
+    )
+    if not isinstance(attachments, list):
+        raise RuntimeError("SharePoint returnerede ikke en liste med vedhæftninger.")
+
+    robotnavne = {navn.casefold() for navn in cfg.ROBOT_VEDHAEFTNINGSNAVNE}
+    robotpraefikser = tuple(
+        navn.casefold() for navn in cfg.ROBOT_VEDHAEFTNINGSPRAEFIKSER
+    )
+    sagsaktendelser = tuple(
+        endelse.casefold() for endelse in cfg.MODTAGNE_SAGSAKT_ENDelser
+    )
+    billedendelser = tuple(
+        endelse.casefold() for endelse in cfg.CONSENT_IMAGE_EXTENSIONS
+    )
+
+    resultat = {
+        "sagsakter": {},
+        "samtykkebilleder": {},
+        "robotfiler": {},
+        "andre_filer": {},
+    }
+    sete_navne = set()
+
+    for attachment in attachments:
+        if not isinstance(attachment, dict):
+            raise RuntimeError("SharePoint returnerede en ugyldig vedhæftning.")
+
+        navn = attachment.get("file_name")
+        if (
+            not isinstance(navn, str)
+            or not navn.strip()
+            or "/" in navn
+            or "\\" in navn
+            or any(ord(tegn) < 32 for tegn in navn)
+        ):
+            raise RuntimeError("SharePoint returnerede et ugyldigt filnavn.")
+
+        navn_noegle = navn.casefold()
+        if navn_noegle in sete_navne:
+            raise RuntimeError("SharePoint returnerede flere bilag med samme navn.")
+        sete_navne.add(navn_noegle)
+
+        indhold = attachment.get("file_bytes")
+        if not isinstance(indhold, bytes) or not indhold:
+            raise RuntimeError("En SharePoint-vedhæftning mangler filindhold.")
+
+        if navn_noegle in robotnavne or navn_noegle.startswith(robotpraefikser):
+            gruppe = "robotfiler"
+        elif navn_noegle.endswith(billedendelser):
+            gruppe = "samtykkebilleder"
+        elif navn_noegle.endswith(sagsaktendelser):
+            gruppe = "sagsakter"
+        else:
+            gruppe = "andre_filer"
+
+        resultat[gruppe][navn] = indhold
+
+    return resultat
 
 def _hent_msg_filer(sharepoint_data):
     attachments = get_attachments_for_item(
@@ -145,12 +210,24 @@ async def er_sidste_linje(sharepoint_data):
 
 
 async def klar_til_sletning(item, oprindeligt_item_id, filer):
-    if required_text(item.data["box"]["sharepoint"], cfg.FIELD_ID) != oprindeligt_item_id:
-        raise RuntimeError("SharePoint-id blev ændret under behandling. Ingen linje er slettet.")
+    aktuelt_id = required_text(item.data["box"]["sharepoint"], cfg.FIELD_ID)
+    if aktuelt_id != oprindeligt_item_id:
+        raise RuntimeError(
+            "SharePoint-id blev ændret under behandling. Ingen linje er slettet."
+        )
+
     sharepoint_data = hent_aktuelle_sharepoint_data(item)
+    if required_text(sharepoint_data, cfg.FIELD_ID) != oprindeligt_item_id:
+        return False
     if not _ja(sharepoint_data, cfg.FIELD_DELETE_ROW):
         return False
-    return await asyncio.to_thread(_hent_msg_filer, sharepoint_data) == filer
+    if not _ja(sharepoint_data, cfg.FIELD_CASE_FILE_RECEIVED):
+        return False
+
+    grupper = await asyncio.to_thread(
+        hent_klassificerede_vedhaeftninger, sharepoint_data
+    )
+    return bool(filer) and grupper["sagsakter"] == filer
 
 
 def sharepoint_linje_findes(item):
