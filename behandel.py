@@ -88,10 +88,21 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
             )
             # Afvent sagsbehandlerens godkendelse af særlig afslutning.
             if uden_indhentning and not slet:
+                besked = (
+                    "Sagsakter skal ikke indhentes. "
+                    "Afventer sagsbehandlerens godkendelse. "
+                    "Sæt 'Slet linjen?' til Ja, når sagen må afsluttes."
+                )
+
+                sp.gem_sharepoint_opdateringer(
+                    item,
+                    {},
+                    robot_kommentar=besked,
+                )
+
                 sp.udsaet_til_naeste_dag(
                     item,
-                    "Sagsakter skal ikke indhentes. "
-                    "Afventer Slet linjen? = Ja."
+                    besked,
                 )
                 return
             if (
