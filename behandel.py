@@ -86,6 +86,14 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                 ).strip().casefold()
                 == cfg.VALUE_CASE_FILES_NOT_REQUIRED.casefold()
             )
+            # Afvent sagsbehandlerens godkendelse af særlig afslutning.
+            if uden_indhentning and not slet:
+                sp.udsaet_til_naeste_dag(
+                    item,
+                    "Sagsakter skal ikke indhentes. "
+                    "Afventer Slet linjen? = Ja."
+                )
+                return
             if (
                 not sp._skal_behandles_af_robot(sharepoint)
                 and not modtaget
