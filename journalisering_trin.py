@@ -294,7 +294,7 @@ async def journaliser_sagsakter(
     return filer
 
 
-async def journaliser_digitalt_samtykke(
+async def journaliser_samtykke(
     item,
     session,
     page,
@@ -308,11 +308,11 @@ async def journaliser_digitalt_samtykke(
     - Digitalt samtykke
     - Mundtligt/skriftligt samtykke
 
-    Samtykket hentes altid fra SharePoint gennem
+    Samtykket hentes fra SharePoint gennem
     myndighed.hent_samtykke_som_pdf().
 
-    Funktionen genbruger eksisterende Fasit-journalisering
-    med filspecifikke states og kvitteringer.
+    Eksisterende journalisering, filspecifikke states
+    og kvitteringer genbruges.
     """
 
     # ==========================================================

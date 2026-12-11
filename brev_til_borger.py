@@ -157,6 +157,140 @@ def hent_signeringsstatus(flow_id: str):
     with SigneringsportalClient.from_automation_server() as client:
         return client.hent_signeringsstatus(flow_id)
 
+def afslut_signeringsflow_ved_manuelt_samtykke(item) -> bool:
+    """
+    Afslutter et eksisterende signeringsflow, når borgeren
+    har givet mundtligt/skriftligt samtykke.
+
+    - Kontrollerer samtykkeformen på SharePoint.
+    - Kontrollerer at samtykkedokumentationen findes.
+    - Henter den aktuelle status fra Signeringsportalen.
+    - Sletter kun et workflow med status Pending.
+    - Bevarer flow_id i ATS.
+    - Gemmer den nye status og tidspunktet i ATS.
+
+    Returnerer:
+        True: Signeringsflowet er afsluttet eller allerede lukket.
+        False: Der findes ikke et signeringsflow.
+
+    Funktionen sætter ikke processtate.
+    """
+
+    from brev_til_virksomhed_myndighed import hent_samtykke_som_pdf
+
+    # ==========================================================
+    # KONTROLLÉR SAMTYKKEFORM
+    # ==========================================================
+
+    sharepoint_data = (
+        item.data.get("box", {}).get("sharepoint")
+    )
+
+    if not isinstance(sharepoint_data, dict):
+        raise ValueError(
+            "ATS-itemet mangler box.sharepoint."
+        )
+
+    samtykke = str(
+        sharepoint_data.get(cfg.FIELD_CONSENT) or ""
+    ).strip().casefold()
+
+    if samtykke != cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold():
+        return False
+
+    # ==========================================================
+    # FIND EKSISTERENDE SIGNERINGSFLOW
+    # ==========================================================
+
+    signing_data = (
+        item.data.get("box", {}).get("signeringsportal")
+    )
+
+    if not isinstance(signing_data, dict):
+        return False
+
+    flow_id = str(
+        signing_data.get("flow_id") or ""
+    ).strip()
+
+    if not flow_id:
+        return False
+
+    # ==========================================================
+    # KONTROLLÉR SAMTYKKEDOKUMENTATION
+    # ==========================================================
+
+    # Genbruger den eksisterende funktion, der finder
+    # eller opretter samtykke-PDF'en på SharePoint.
+
+    pdf_navn, pdf = hent_samtykke_som_pdf(item)
+
+    if (
+        not pdf_navn
+        or not isinstance(pdf, bytes)
+        or not pdf.startswith(b"%PDF-")
+    ):
+        raise ValueError(
+            "Mundtligt/skriftligt samtykke mangler "
+            "gyldig PDF-dokumentation på SharePoint."
+        )
+
+    # ==========================================================
+    # KONTROLLÉR SIGNERINGSSTATUS
+    # ==========================================================
+
+    with SigneringsportalClient.from_automation_server() as client:
+
+        status = client.hent_signeringsstatus(flow_id)
+
+        # ======================================================
+        # SLET KUN HVIS WORKFLOWET AFVENTER SIGNERING
+        # ======================================================
+
+        if status.afventer:
+
+            client.slet_signeringsopgave(flow_id)
+
+            ny_status = "Deleted"
+
+        elif status.er_afsluttet_uden_signatur:
+
+            # Allerede lukket, udløbet eller slettet.
+            ny_status = status.status
+
+        elif status.er_signeret:
+
+            # Et signeret workflow må ikke slettes.
+            raise ValueError(
+                "Signeringsflowet er allerede underskrevet. "
+                "Kontrollér samtykkeformen på SharePoint."
+            )
+
+        else:
+
+            raise RuntimeError(
+                f"Ukendt signeringsstatus: {status.status!r}."
+            )
+
+    # ==========================================================
+    # GEM RESULTAT I ATS
+    # ==========================================================
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    signing_data.update({
+        "status": ny_status,
+        "updated_at": now,
+        "closed_at": now,
+        "closed_reason": "Mundtligt/skriftligt samtykke modtaget",
+    })
+
+    update_item_data(
+        item.data,
+        item=item,
+    )
+
+    return True
 
 def hent_signeret_pdf(flow_id: str) -> bytes:
     with SigneringsportalClient.from_automation_server() as client:

@@ -17,21 +17,31 @@ import fasit_sag as fasit_sag
 
 class States:
     # SAGSAKT_GEMT bruges pr. fil i journalisering_trin.py.
-    # Digitalt samtykke har også et filspecifikt checkpoint dér.
+    # Samtykke har også et filspecifikt checkpoint dér.
+
     BORGERBREV_GENERERET = '0.5 Brev til borger genereret'
     BORGERBREV_SENDT_TIL_SIGNERING = '1.0 Brev sendt til borger og afventer signering'
+
+    SIGNERINGSFLOW_AFSLUTTET = '1.1 Signeringsflow afsluttet ved mundtligt/skriftligt samtykke'
+
     DIGITALT_SAMTYKKE_MODTAGET = '1.5 Digitalt samtykke modtaget'
     DIGITALT_SAMTYKKE_GEMT_SHAREPOINT = '1.6 Signeret samtykke gemt i SharePoint'
+
+    SAMTYKKE_GEMT_FASIT = '1.7 Samtykke gemt i Fasit'
+
     MYNDIGHEDSBREV_GENERERET = '1.8 Brev til virksomhed-myndighed genereret'
     MYNDIGHEDSBREV_GEMT_SHAREPOINT = '2.2 Brev til virksomhed-myndighed gemt på SharePoint'
     MYNDIGHEDSBREV_SENDT = '2.0 Sendt brev til virksomhed-myndighed'
+
     RYKKERBREV_GENERERET = '2.4 Rykkerbrev genereret'
     RYKKERBREV_GEMT_SHAREPOINT = '2.7 Rykkerbrev gemt på SharePoint'
     RYKKERBREV_SENDT = '2.5 Rykkerbrev sendt til virksomhed-myndighed'
+
     SAGSAKT_GEMT = '3.0 Sagsakt gemt i Fasit: '
-    DIGITALT_SAMTYKKE_GEMT_FASIT = '1.7 Digitalt samtykke gemt i Fasit'
+
     SHAREPOINT_SLETNING_PAABEGYNDT = '4.1 SharePoint-sletning paabegyndt'
     SHAREPOINT_LINJE_SLETTET = '4.2 SharePoint-linje slettet'
+
     FASIT_OPGAVE_OPRETTET = '4.0 Afsluttende opgave oprettet i Fasit'
 
 
@@ -108,6 +118,26 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                         set_state(state)
                         sp.udsaet_til_naeste_dag(item, "Afventer digital signering.")
 
+
+        # ==========================================================
+        step = "SIGNERINGSFLOW_AFSLUTTET"
+        # ==========================================================
+        state = getattr(States, step)
+
+        if mangler_state(state, step):
+            if (
+                not allerede_slettet
+                and samtykke == cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold()
+                and borger.har_signeringsflow(item)
+            ):
+                if await test_stop(
+                    "SIGNERINGSFLOW_AFSLUTTET",
+                    item,
+                    test=test,
+                ):
+                    if borger.afslut_signeringsflow_ved_manuelt_samtykke(item):
+                        set_state(state)
+
         flow_id = None #Når det er udfyldt, så vil den aldrig sende igen.
         if samtykke == cfg.VALUE_NO.casefold() and borgerbrev_sendt:
             flow_id, manuel, vent = borger.hent_signeringsudfald(item)
@@ -149,7 +179,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
             myndighed.valider_afsendelse(sharepoint, item)
 
         # ==========================================================
-        step = "DIGITALT_SAMTYKKE_GEMT_FASIT"
+        step = "SAMTYKKE_GEMT_FASIT"
         # ==========================================================
         state = getattr(States, step)
 
@@ -159,11 +189,11 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                 cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold(),
             }:
                 if await test_stop(
-                    "DIGITALT_SAMTYKKE_GEMT_FASIT",
+                    "SAMTYKKE_GEMT_FASIT",
                     item,
                     test=test,
                 ):
-                    if await journal.journaliser_digitalt_samtykke(
+                    if await journal.journaliser_samtykke(
                         item,
                         session,
                         page,
@@ -297,7 +327,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                 set_state(state)
 
         if samtykke and samtykke != cfg.VALUE_NO.casefold() and not gyldigt_samtykke:
-            raise ValueError("SharePoint har en samtykkestatus, som robotten ikke kan behandle.")
+            raise ValueError("SharePoint har en samtykkestatus, som robotten ikke kan behandle (måske mangler billede fil)")
     except ValueError as error:
         logger.warning("Sagen kan ikke behandles automatisk: %s", error)
         sp.aflever_til_sagsbehandler(item, str(error))
