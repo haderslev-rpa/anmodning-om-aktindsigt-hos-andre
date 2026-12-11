@@ -403,7 +403,8 @@ def gem_signeret_samtykke(item, flow_id):
 
 def registrer_samtykke(item):
     return gem_sharepoint_opdateringer(
-        item, {cfg.FIELD_CONSENT: cfg.VALUE_YES},
+        item,
+        {cfg.FIELD_CONSENT: cfg.VALUE_CONSENT_DIGITAL},
         robot_kommentar="Signeret samtykke er modtaget og vedhæftet.",
     )
 
