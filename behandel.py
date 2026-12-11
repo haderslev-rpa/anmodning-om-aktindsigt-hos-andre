@@ -23,6 +23,7 @@ class States:
     BORGERBREV_SENDT_TIL_SIGNERING = '1.0 Brev sendt til borger og afventer signering'
 
     SIGNERINGSFLOW_AFSLUTTET = '1.1 Signeringsflow afsluttet ved mundtligt/skriftligt samtykke'
+    SIGNERINGSFLOW_STOPPET_UDEN_INDHENTNING = '1.2 Signeringsflow afklaret uden indhentning'
 
     DIGITALT_SAMTYKKE_MODTAGET = '1.5 Digitalt samtykke modtaget'
     DIGITALT_SAMTYKKE_GEMT_SHAREPOINT = '1.6 Signeret samtykke gemt i SharePoint'
@@ -77,7 +78,19 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
             sharepoint = sp.hent_aktuelle_sharepoint_data(item)
             modtaget = sp._ja(sharepoint, cfg.FIELD_CASE_FILE_RECEIVED)
             slet = sp._ja(sharepoint, cfg.FIELD_DELETE_ROW)
-            if not sp._skal_behandles_af_robot(sharepoint) and not modtaget:
+            uden_indhentning = (
+                str(
+                    sharepoint.get(
+                        cfg.FIELD_CASE_FILE_RECEIVED
+                    ) or ""
+                ).strip().casefold()
+                == cfg.VALUE_CASE_FILES_NOT_REQUIRED.casefold()
+            )
+            if (
+                not sp._skal_behandles_af_robot(sharepoint)
+                and not modtaget
+                and not (uden_indhentning and slet)
+            ):
                 sp.udsaet_til_naeste_dag(item, "Afventer sagsbehandler i SharePoint.")
                 return
             if await test_stop("KONTROLLER_FASIT_SAG", item, test=test):
@@ -94,7 +107,12 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         brev_sendt = pd._har_state(item, States.MYNDIGHEDSBREV_SENDT)
         borgerbrev_sendt = pd._har_state(item, States.BORGERBREV_SENDT_TIL_SIGNERING)
         samtykke = ""
-        if not (allerede_slettet or modtaget or brev_sendt):
+        if not (
+            allerede_slettet
+            or modtaget
+            or brev_sendt
+            or uden_indhentning
+        ):
             samtykke = pd.required_text(sharepoint, cfg.FIELD_CONSENT).casefold()
 
 
@@ -109,7 +127,10 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         # Ved succes gemmes staten, og itemet udsættes til næste dag.
 
         if mangler_state(state, step): 
-            if samtykke == cfg.VALUE_NO.casefold():
+            if (
+                not uden_indhentning
+                and samtykke == cfg.VALUE_NO.casefold()
+            ):
                 if borger.har_signeringsflow(item) or await test_stop(
                     "SEND_BORGERBREV", item, test=test
                 ):
@@ -139,12 +160,38 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                         set_state(state)
 
         flow_id = None #Når det er udfyldt, så vil den aldrig sende igen.
-        if samtykke == cfg.VALUE_NO.casefold() and borgerbrev_sendt:
+        if uden_indhentning and slet:
+            signing_data = data.get(
+                "box", {}
+            ).get("signeringsportal", {})
+
+            if signing_data.get("status") == "Signed":
+                flow_id = signing_data.get("flow_id")
+        if (
+            not uden_indhentning
+            and samtykke == cfg.VALUE_NO.casefold()
+            and borgerbrev_sendt
+        ):
             flow_id, manuel, vent = borger.hent_signeringsudfald(item)
             if manuel:
                 sp.aflever_til_sagsbehandler(item, manuel)
             elif vent:
                 sp.udsaet_til_naeste_dag(item, vent)
+
+        # ==========================================================
+        step = "SIGNERINGSFLOW_STOPPET_UDEN_INDHENTNING"
+        # ==========================================================
+        state = getattr(States, step)
+
+        if mangler_state(state, step):
+            if uden_indhentning and slet:
+                if await test_stop(
+                    "SIGNERINGSFLOW_STOPPET_UDEN_INDHENTNING",
+                    item,
+                    test=test,
+                ):
+                    if borger.afslut_signeringsflow_uden_indhentning(item):
+                        set_state(state)
 
         # ==========================================================
         step = "DIGITALT_SAMTYKKE_GEMT_SHAREPOINT"
@@ -175,7 +222,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
             cfg.VALUE_YES.casefold(), cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold(),
             cfg.VALUE_CONSENT_DIGITAL.casefold(),
         }
-        if gyldigt_samtykke:
+        if gyldigt_samtykke and not uden_indhentning:
             myndighed.valider_afsendelse(sharepoint, item)
 
         # ==========================================================
@@ -208,7 +255,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         state = getattr(States, step)
 
         if mangler_state(state, step):
-            if gyldigt_samtykke:
+            if gyldigt_samtykke and not uden_indhentning:
                 if myndighed.gem_myndighedsbrev(item, sharepoint):
                     set_state(state)
 
@@ -218,14 +265,25 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         state = getattr(States, step)
 
         if mangler_state(state, step):
-            if gyldigt_samtykke and pd._har_state(item, States.MYNDIGHEDSBREV_GEMT_SHAREPOINT):
+            if (
+                gyldigt_samtykke
+                and not uden_indhentning
+                and pd._har_state(item, States.MYNDIGHEDSBREV_GEMT_SHAREPOINT)
+            ):
                 if await myndighed.send_myndighedsbrev(item):
                     myndighed.opdater_myndighedsbrev(item)
                     set_state(state)
                     sp.udsaet_til_naeste_dag(item, "Afventer svar fra virksomhed eller myndighed.")
 
         rykker_sendt = pd._har_state(item, States.RYKKERBREV_SENDT)
-        rykkerfrist = brev_sendt and not modtaget and not allerede_slettet and not rykker_sendt and myndighed.frist_naaet(item)
+        rykkerfrist = (
+            not uden_indhentning
+            and brev_sendt
+            and not modtaget
+            and not allerede_slettet
+            and not rykker_sendt
+            and myndighed.frist_naaet(item)
+        )
 
         # ==========================================================
         step = "RYKKERBREV_GENERERET"
@@ -258,7 +316,12 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                     set_state(state)
                     sp.udsaet_til_naeste_dag(item, "Afventer svar fra virksomhed eller myndighed.")
 
-        if brev_sendt and not modtaget and not allerede_slettet:
+        if (
+            brev_sendt
+            and not uden_indhentning
+            and not modtaget
+            and not allerede_slettet
+        ):
             if rykker_sendt and myndighed.frist_naaet(item, efter_rykker=True):
                 sp.aflever_til_sagsbehandler(item, "Der er ikke modtaget sagsakter efter anmodning og rykker.")
             elif not rykkerfrist:
@@ -268,11 +331,34 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
         filer = None
         sidste_linje = False
         sletning_klar = False
-        if modtaget:
+        if modtaget or (uden_indhentning and slet):
             oprindeligt_id = pd.required_text(sharepoint, cfg.FIELD_ID)
-            filer = await journal.journaliser_sagsakter(
-                item, session, page, sharepoint, States.SAGSAKT_GEMT
-            )
+            if uden_indhentning:
+                import asyncio
+
+                grupper = await asyncio.to_thread(
+                    sp.hent_klassificerede_vedhaeftninger,
+                    sharepoint,
+                )
+
+                filer = grupper["sagsakter"]
+
+                if filer:
+                    filer = await journal.journaliser_sagsakter(
+                        item,
+                        session,
+                        page,
+                        sharepoint,
+                        States.SAGSAKT_GEMT,
+                    )
+            else:
+                filer = await journal.journaliser_sagsakter(
+                    item,
+                    session,
+                    page,
+                    sharepoint,
+                    States.SAGSAKT_GEMT,
+                )
             for navn in filer:
                 filstate = States.SAGSAKT_GEMT + navn
                 if mangler_state(filstate, "SAGSAKT_GEMT"):
@@ -284,7 +370,11 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                 sharepoint = sp.hent_aktuelle_sharepoint_data(item)
                 slet = sp._ja(sharepoint, cfg.FIELD_DELETE_ROW)
                 if slet:
-                    sidste_linje = await sp.er_sidste_linje(sharepoint)
+                    sidste_linje = (
+                        False
+                        if uden_indhentning
+                        else await sp.er_sidste_linje(sharepoint)
+                    )
                 else:
                     sp.udsaet_til_naeste_dag(item, "Afventer godkendelse af sletning.")
 
@@ -303,7 +393,17 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                         data["box"].setdefault("fasit", {}).update(task_id=task_id, task_creation_pending=False)
                         set_state(state)
 
-        if modtaget and slet and (not sidste_linje or pd._har_state(item, States.FASIT_OPGAVE_OPRETTET)):
+        if (
+            (modtaget or uden_indhentning)
+            and slet
+            and (
+                not sidste_linje
+                or pd._har_state(
+                    item,
+                    States.FASIT_OPGAVE_OPRETTET,
+                )
+            )
+        ):
             sletning_klar = await sp.klar_til_sletning(item, oprindeligt_id, filer)
             if not sletning_klar:
                 sp.udsaet_til_naeste_dag(item, "Slettegodkendelse eller bilag er ændret siden journalisering.")

@@ -210,23 +210,50 @@ async def er_sidste_linje(sharepoint_data):
 
 
 async def klar_til_sletning(item, oprindeligt_item_id, filer):
-    aktuelt_id = required_text(item.data["box"]["sharepoint"], cfg.FIELD_ID)
+    aktuelt_id = required_text(
+        item.data["box"]["sharepoint"],
+        cfg.FIELD_ID,
+    )
+
     if aktuelt_id != oprindeligt_item_id:
         raise RuntimeError(
             "SharePoint-id blev ændret under behandling. Ingen linje er slettet."
         )
 
     sharepoint_data = hent_aktuelle_sharepoint_data(item)
+
     if required_text(sharepoint_data, cfg.FIELD_ID) != oprindeligt_item_id:
         return False
+
     if not _ja(sharepoint_data, cfg.FIELD_DELETE_ROW):
         return False
-    if not _ja(sharepoint_data, cfg.FIELD_CASE_FILE_RECEIVED):
+
+    uden_indhentning = (
+        str(
+            sharepoint_data.get(
+                cfg.FIELD_CASE_FILE_RECEIVED
+            ) or ""
+        ).strip().casefold()
+        == cfg.VALUE_CASE_FILES_NOT_REQUIRED.casefold()
+    )
+
+    if (
+        not uden_indhentning
+        and not _ja(
+            sharepoint_data,
+            cfg.FIELD_CASE_FILE_RECEIVED,
+        )
+    ):
         return False
 
     grupper = await asyncio.to_thread(
-        hent_klassificerede_vedhaeftninger, sharepoint_data
+        hent_klassificerede_vedhaeftninger,
+        sharepoint_data,
     )
+
+    if uden_indhentning:
+        return grupper["sagsakter"] == filer
+
     return bool(filer) and grupper["sagsakter"] == filer
 
 

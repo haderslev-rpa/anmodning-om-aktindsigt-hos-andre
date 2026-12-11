@@ -292,6 +292,75 @@ def afslut_signeringsflow_ved_manuelt_samtykke(item) -> bool:
 
     return True
 
+def afslut_signeringsflow_uden_indhentning(item) -> bool:
+    """
+    Afklarer et eksisterende signeringsflow, når sagsakter
+    ikke længere skal indhentes.
+
+    Pending:
+        Annullerer signeringsflowet.
+
+    Signed:
+        Bevarer signeringsflowet og den underskrevne PDF.
+
+    Inactive, Expired eller Deleted:
+        Fortsætter uden ny annullering.
+
+    Returnerer True, når signeringsflowet er afklaret.
+    Funktionen sætter ikke processtate.
+    """
+
+    signing_data = item.data.get(
+        "box", {}
+    ).get("signeringsportal")
+
+    if not isinstance(signing_data, dict):
+        return True
+
+    flow_id = str(
+        signing_data.get("flow_id") or ""
+    ).strip()
+
+    if not flow_id:
+        return True
+
+    with SigneringsportalClient.from_automation_server() as client:
+
+        status = client.hent_signeringsstatus(flow_id)
+
+        if status.afventer:
+
+            client.slet_signeringsopgave(flow_id)
+            ny_status = "Deleted"
+
+        elif status.er_signeret:
+
+            ny_status = status.status
+
+        elif status.er_afsluttet_uden_signatur:
+
+            ny_status = status.status
+
+        else:
+
+            raise RuntimeError(
+                f"Ukendt signeringsstatus: {status.status!r}"
+            )
+
+    signing_data.update({
+        "status": ny_status,
+        "updated_at": datetime.now(
+            timezone.utc
+        ).isoformat(),
+    })
+
+    update_item_data(
+        item.data,
+        item=item,
+    )
+
+    return True
+
 def hent_signeret_pdf(flow_id: str) -> bytes:
     with SigneringsportalClient.from_automation_server() as client:
         pdf = client.hent_signeret_pdf(flow_id)

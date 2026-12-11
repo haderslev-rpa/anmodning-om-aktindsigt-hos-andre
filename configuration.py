@@ -220,8 +220,8 @@ SIGNING_EXPIRY_DAYS = 14
 # FRISTER
 # ------------------------------------------------------------
 
-AUTHORITY_RESPONSE_DAYS = 1
-AUTHORITY_REMINDER_RESPONSE_DAYS = 7
+AUTHORITY_RESPONSE_DAYS = 0.0001 # sæt fx til 0.0001 til test. Fra myndighedsbrevet sendes, til rykkeren må sendes
+AUTHORITY_REMINDER_RESPONSE_DAYS = 0.00001 # Fra rykkeren sendes, til sagen overdrages til sagsbehandler.
 
 
 # ------------------------------------------------------------
@@ -283,6 +283,7 @@ FIELD_CASE_TYPE_AND_DATE = "Sagstype og dato"
 # ------------------------------------------------------------
 
 VALUE_YES = "Ja"
+VALUE_CASE_FILES_NOT_REQUIRED = "Skal ikke indhentes"
 VALUE_NO = "Nej"
 VALUE_ROBOT = "Robot"
 VALUE_CASEWORKER = "Sagsbehandler"

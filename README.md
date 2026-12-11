@@ -65,3 +65,30 @@ flowchart TD
 - [Procesbeskrivelse](doc/procesbeskrivelse.txt)
 - [Procestrin og states](behandel.py)
 - [Konfiguration](configuration.py)
+
+---
+
+## Særlig afslutning: Sagsakter skal ikke indhentes
+
+> **Planlagt funktionalitet – endnu ikke implementeret i robotkoden.** Dette afsnit beskriver den aftalte arbejdsgang, som implementeres efterfølgende. Den normale proces er uændret indtil da.
+
+### Sagsbehandleren vælger
+
+- **Modtaget sagsakter? = Skal ikke indhentes**
+- **Slet linjen? = Ja**
+
+### Robotten skal derefter gøre følgende
+
+| Trin | Handling |
+|---|---|
+| **1. Signeringsportal** | Hvis flowet afventer underskrift, annulleres det. Hvis det allerede er underskrevet, bevares det. |
+| **2. Digitalt samtykke** | Hvis borgeren har underskrevet, hentes PDF'en og gemmes på SharePoint, hvis det ikke allerede er gjort. |
+| **3. Samtykke i Fasit** | Hvis der findes et gyldigt samtykkedokument, journaliseres det, medmindre det allerede er journaliseret. |
+| **4. Myndighedsbrev** | Springes over. Der dannes eller sendes ikke et nyt myndighedsbrev. |
+| **5. Rykkerbrev** | Springes over. Der dannes eller sendes ikke en ny rykker. |
+| **6. Sagsakter** | Hvis der allerede findes modtagne sagsakter, journaliseres de med den eksisterende dubletbeskyttelse. |
+| **7. Fasit-opgave** | Springes over. Der oprettes ingen afsluttende Fasit-opgave. |
+| **8. SharePoint** | Linjen slettes først, når eventuel annullering og alle relevante journaliseringer er gennemført. |
+| **9. ATS** | Itemet afsluttes som `Completed`, når sletningen er bekræftet. |
+
+**Vigtigt:** Hvis en nødvendig handling fejler, må robotten ikke slette SharePoint-linjen eller afslutte ATS-itemet. Eksisterende states og journaliseringskvitteringer skal fortsat forhindre dubletter ved genkørsel. En allerede underskrevet signeringsopgave er ikke i sig selv en fejl, selv om sagsakter ikke længere skal indhentes.
