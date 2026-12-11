@@ -220,8 +220,8 @@ SIGNING_EXPIRY_DAYS = 14
 # FRISTER
 # ------------------------------------------------------------
 
-AUTHORITY_RESPONSE_DAYS = 0.0001 # sæt fx til 0.0001 til test. Fra myndighedsbrevet sendes, til rykkeren må sendes
-AUTHORITY_REMINDER_RESPONSE_DAYS = 0.00001 # Fra rykkeren sendes, til sagen overdrages til sagsbehandler.
+AUTHORITY_RESPONSE_DAYS = 7 # sæt fx til 0.0001 til test. Fra myndighedsbrevet sendes, til rykkeren må sendes
+AUTHORITY_REMINDER_RESPONSE_DAYS = 7 # Fra rykkeren sendes, til sagen overdrages til sagsbehandler.
 
 
 # ------------------------------------------------------------

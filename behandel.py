@@ -103,6 +103,7 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                     return
         else:
             sharepoint, modtaget, slet = data["box"]["sharepoint"], False, False
+            uden_indhentning = False
 
         brev_sendt = pd._har_state(item, States.MYNDIGHEDSBREV_SENDT)
         borgerbrev_sendt = pd._har_state(item, States.BORGERBREV_SENDT_TIL_SIGNERING)
@@ -160,13 +161,6 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                         set_state(state)
 
         flow_id = None #Når det er udfyldt, så vil den aldrig sende igen.
-        if uden_indhentning and slet:
-            signing_data = data.get(
-                "box", {}
-            ).get("signeringsportal", {})
-
-            if signing_data.get("status") == "Signed":
-                flow_id = signing_data.get("flow_id")
         if (
             not uden_indhentning
             and samtykke == cfg.VALUE_NO.casefold()
@@ -192,6 +186,13 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
                 ):
                     if borger.afslut_signeringsflow_uden_indhentning(item):
                         set_state(state)
+        # Ved særlig afslutning bruges den aktuelle signeringsstatus.
+        # Et allerede underskrevet samtykke skal stadig gemmes og journaliseres.
+        if uden_indhentning and slet:
+            signing_data = data.get("box", {}).get("signeringsportal", {})
+
+            if signing_data.get("status") == "Signed":
+                flow_id = signing_data.get("flow_id")
 
         # ==========================================================
         step = "DIGITALT_SAMTYKKE_GEMT_SHAREPOINT"
@@ -209,21 +210,17 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
 
         if mangler_state(state, step):
             if flow_id and pd._har_state(item, States.DIGITALT_SAMTYKKE_GEMT_SHAREPOINT):
-                sharepoint = borger.registrer_samtykke(item)
+
+                if uden_indhentning and slet:
+                    sharepoint = sp.gem_sharepoint_opdateringer(
+                        item,
+                        {cfg.FIELD_CONSENT: cfg.VALUE_CONSENT_DIGITAL},
+                        robot_kommentar="Signeret samtykke er modtaget og vedhæftet.",
+                    )
+                else:
+                    sharepoint = borger.registrer_samtykke(item)
+
                 set_state(state)
-
-        # Genoptag en tidligere kørsel, hvor staten blev gemt før SharePoint-feltet.
-        if flow_id and samtykke == cfg.VALUE_NO.casefold():
-            if str(sharepoint.get(cfg.FIELD_CONSENT) or "").strip().casefold() == cfg.VALUE_NO.casefold():
-                sharepoint = borger.registrer_samtykke(item)
-            samtykke = pd.required_text(sharepoint, cfg.FIELD_CONSENT).casefold()
-
-        gyldigt_samtykke = samtykke in {
-            cfg.VALUE_YES.casefold(), cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold(),
-            cfg.VALUE_CONSENT_DIGITAL.casefold(),
-        }
-        if gyldigt_samtykke and not uden_indhentning:
-            myndighed.valider_afsendelse(sharepoint, item)
 
         # ==========================================================
         step = "SAMTYKKE_GEMT_FASIT"
