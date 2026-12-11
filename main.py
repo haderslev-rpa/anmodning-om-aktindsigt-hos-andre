@@ -136,7 +136,8 @@ async def process_workqueue(
     behandel.py ejer procesflowet og de enkelte states.
     """
     # Importeres først efter AutomationServer.from_environment().
-    from behandel import behandel_page
+    from behandel import behandel_page, States
+    import procesdata as pd
 
     logger.info("Worker mode startet. debug=%s test=%s", debug, test)
 
@@ -176,6 +177,18 @@ async def process_workqueue(
                             item.reference,
                         )
                         continue
+
+                    # =================================================
+                    # KONTROLLÉR AT SHAREPOINT-LINJEN ER SLETTET
+                    # =================================================
+                    if not pd._har_state(
+                        item,
+                        States.SHAREPOINT_LINJE_SLETTET,
+                    ):
+                        raise RuntimeError(
+                            "ATS-itemet kan ikke afsluttes, fordi "
+                            "SharePoint-linjen endnu ikke er slettet."
+                        )
 
                     update_item_data(
                         item.data,
