@@ -222,6 +222,16 @@ async def behandel_page(item, session, page, test: bool = False) -> None:
 
                 set_state(state)
 
+        # Hent den aktuelle samtykkeform efter eventuel digital signering.
+        samtykke = str(
+            sharepoint.get(cfg.FIELD_CONSENT) or ""
+        ).strip().casefold()
+
+        gyldigt_samtykke = samtykke in {
+            cfg.VALUE_CONSENT_DIGITAL.casefold(),
+            cfg.VALUE_CONSENT_ORAL_WRITTEN.casefold(),
+        }
+
         # ==========================================================
         step = "SAMTYKKE_GEMT_FASIT"
         # ==========================================================
